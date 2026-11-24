@@ -1,12 +1,77 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { Camera, CloudUpload, ImageIcon, Save } from "lucide-react";
+import Link from "next/link";
+import {
+  AlertCircle,
+  ArrowRight,
+  Camera,
+  Check,
+  CheckCircle2,
+  Cpu,
+  FileText,
+  FlaskConical,
+  Leaf,
+  Save,
+  Scale,
+  Sparkles,
+  UploadCloud,
+  X,
+} from "lucide-react";
 import DashboardLayout from "../components/DashboardLayout";
 import CameraCapture from "../components/CameraCapture";
-import { soilImagesApi, soilRecordsApi } from "../lib/api";
+import {
+  SoilAdvisory,
+  soilImagesApi,
+  soilRecordsApi,
+} from "../lib/api";
 
-const initial = {
+const presets = [
+  {
+    name: "Balanced Alluvial Loam",
+    desc: "Optimal agricultural baseline",
+    values: {
+      sample_code: "ALLUV-01",
+      farm_field: "North Valley Field #4",
+      nitrogen: "140",
+      phosphorus: "45",
+      potassium: "110",
+      ph: "6.8",
+      organic_matter: "3.5",
+      moisture: "24",
+    },
+  },
+  {
+    name: "Acidic Red Laterite",
+    desc: "Low pH, requires lime & P",
+    values: {
+      sample_code: "RED-LATER-02",
+      farm_field: "Hillside Terrace B",
+      nitrogen: "65",
+      phosphorus: "16",
+      potassium: "55",
+      ph: "5.1",
+      organic_matter: "1.2",
+      moisture: "15",
+    },
+  },
+  {
+    name: "Alkaline Black Vertisol",
+    desc: "High K & clay, needs gypsum",
+    values: {
+      sample_code: "VERT-BLK-03",
+      farm_field: "Southern Cotton Block",
+      nitrogen: "95",
+      phosphorus: "32",
+      potassium: "190",
+      ph: "8.3",
+      organic_matter: "2.1",
+      moisture: "32",
+    },
+  },
+];
+
+const initialValues = {
   sample_code: "",
   farm_field: "",
   nitrogen: "",
@@ -17,8 +82,12 @@ const initial = {
   moisture: "",
 };
 
+function generatePresetCode(base: string): string {
+  return `${base}-${Math.floor(100 + Math.random() * 900)}`;
+}
+
 export default function AnalysisPage() {
-  const [values, setValues] = useState(initial);
+  const [values, setValues] = useState(initialValues);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState("");
@@ -26,55 +95,148 @@ export default function AnalysisPage() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
-  const [success, setSuccess] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const fallbackRef = useRef<HTMLInputElement>(null);
+  const [successRecordId, setSuccessRecordId] = useState<number | null>(null);
 
-  useEffect(() => () => {
-    if (preview) URL.revokeObjectURL(preview);
+  // Live AI diagnostic preview state
+  const [liveAdvisory, setLiveAdvisory] = useState<SoilAdvisory | null>(null);
+  const [evaluating, setEvaluating] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Revoke object URL on unmount or file change
+  useEffect(() => {
+    return () => {
+      if (preview) URL.revokeObjectURL(preview);
+    };
   }, [preview]);
 
-  function selectFile(selected?: File) {
+  // Debounced live AI evaluation whenever numeric inputs change
+  useEffect(() => {
+    const n = parseFloat(values.nitrogen);
+    const p = parseFloat(values.phosphorus);
+    const k = parseFloat(values.potassium);
+    const ph = parseFloat(values.ph);
+    const om = parseFloat(values.organic_matter);
+    const m = parseFloat(values.moisture);
+
+    if (
+      !isNaN(n) &&
+      !isNaN(p) &&
+      !isNaN(k) &&
+      !isNaN(ph) &&
+      !isNaN(om) &&
+      !isNaN(m) &&
+      ph >= 0 &&
+      ph <= 14 &&
+      om >= 0 &&
+      m >= 0
+    ) {
+      const timer = setTimeout(() => {
+        setEvaluating(true);
+        soilRecordsApi
+          .evaluate({
+            sample_code: values.sample_code || "PREVIEW",
+            farm_field: values.farm_field || null,
+            nitrogen: n,
+            phosphorus: p,
+            potassium: k,
+            ph: ph,
+            organic_matter: om,
+            moisture: m,
+          })
+          .then((res) => {
+            setLiveAdvisory(res);
+          })
+          .catch(() => {
+            // Silently ignore evaluation errors during live typing
+          })
+          .finally(() => {
+            setEvaluating(false);
+          });
+      }, 400);
+
+      return () => clearTimeout(timer);
+    } else {
+      const clearTimer = setTimeout(() => {
+        setLiveAdvisory(null);
+      }, 0);
+      return () => clearTimeout(clearTimer);
+    }
+  }, [values]);
+
+  function handleFileSelection(selected?: File) {
     if (!selected) return;
     setMessage("");
-    setSuccess(false);
     if (!["image/jpeg", "image/png"].includes(selected.type)) {
       setMessage("Please select a JPEG or PNG image.");
-      setSuccess(false);
       return;
     }
     if (selected.size > 10 * 1024 * 1024) {
-      setMessage("Image size must be 10 MB or less.");
-      setSuccess(false);
+      setMessage("Image size must not exceed 10 MB.");
       return;
     }
     if (preview) URL.revokeObjectURL(preview);
     setFile(selected);
     setPreview(URL.createObjectURL(selected));
+    setCameraOpen(false);
+  }
+
+  function applyPreset(presetValues: typeof initialValues) {
+    setValues({
+      ...presetValues,
+      sample_code: generatePresetCode(presetValues.sample_code),
+    });
+    setErrors({});
+    setMessage("");
+    setSuccessRecordId(null);
   }
 
   function validate() {
-    const next: Record<string, string> = {};
-    if (values.sample_code.trim().length < 2) next.sample_code = "Enter a sample ID of at least 2 characters.";
-    ["nitrogen", "phosphorus", "potassium", "ph", "organic_matter", "moisture"].forEach((key) => {
-      if (values[key as keyof typeof values].trim() === "") next[key] = "This value is required.";
+    const nextErrors: Record<string, string> = {};
+    if (values.sample_code.trim().length < 2) {
+      nextErrors.sample_code = "Sample ID must be at least 2 characters.";
+    }
+    const numKeys = ["nitrogen", "phosphorus", "potassium", "ph", "organic_matter", "moisture"];
+    numKeys.forEach((key) => {
+      const v = values[key as keyof typeof values].trim();
+      if (v === "") {
+        nextErrors[key] = "Required field";
+      } else {
+        const num = Number(v);
+        if (isNaN(num)) nextErrors[key] = "Must be a valid number";
+        else if (num < 0) nextErrors[key] = "Cannot be negative";
+      }
     });
-    ["nitrogen", "phosphorus", "potassium", "organic_matter"].forEach((key) => {
-      if (values[key as keyof typeof values] !== "" && Number(values[key as keyof typeof values]) < 0) next[key] = "Value cannot be negative.";
-    });
-    if (values.ph !== "" && (Number(values.ph) < 0 || Number(values.ph) > 14)) next.ph = "pH must be between 0 and 14.";
-    if (values.moisture !== "" && (Number(values.moisture) < 0 || Number(values.moisture) > 100)) next.moisture = "Moisture must be between 0 and 100%.";
-    setErrors(next);
-    return Object.keys(next).length === 0;
+
+    const phVal = Number(values.ph);
+    if (!isNaN(phVal) && (phVal < 0 || phVal > 14)) {
+      nextErrors.ph = "pH must be between 0 and 14";
+    }
+
+    const moistVal = Number(values.moisture);
+    if (!isNaN(moistVal) && moistVal > 100) {
+      nextErrors.moisture = "Moisture cannot exceed 100%";
+    }
+
+    const omVal = Number(values.organic_matter);
+    if (!isNaN(omVal) && omVal > 100) {
+      nextErrors.organic_matter = "Organic matter cannot exceed 100%";
+    }
+
+    setErrors(nextErrors);
+    return Object.keys(nextErrors).length === 0;
   }
 
-  async function submit(event: FormEvent) {
+  async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!validate()) return;
+
     setSaving(true);
     setMessage("");
-    setSuccess(false);
+    setSuccessRecordId(null);
+
     try {
+      // 1. Persist the soil record
       const record = await soilRecordsApi.create({
         sample_code: values.sample_code.trim(),
         farm_field: values.farm_field.trim() || null,
@@ -85,146 +247,736 @@ export default function AnalysisPage() {
         organic_matter: Number(values.organic_matter),
         moisture: Number(values.moisture),
       });
+
+      // 2. Upload image if attached
       if (file) {
         try {
           await soilImagesApi.upload(file, record.id, setProgress);
-          setMessage(`Assessment ${record.sample_code} and its soil image were saved successfully.`);
-        } catch (imageError) {
-          setMessage(`The soil record was saved, but the image failed: ${imageError instanceof Error ? imageError.message : "Unknown upload error"}`);
-          setSuccess(false);
+        } catch (imgErr) {
+          setMessage(
+            `Soil record saved successfully, but image upload encountered an issue: ${
+              imgErr instanceof Error ? imgErr.message : "Upload error"
+            }`,
+          );
+          setSuccessRecordId(record.id);
           setSaving(false);
           return;
         }
-      } else {
-        setMessage(`Assessment ${record.sample_code} was saved successfully.`);
       }
-      setSuccess(true);
-      setValues(initial);
+
+      setSuccessRecordId(record.id);
+      setMessage(
+        `Assessment for "${record.sample_code}" saved and analyzed successfully!`,
+      );
+      // Reset form
+      setValues(initialValues);
       setFile(null);
       setPreview("");
       setProgress(0);
       setErrors({});
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Unable to save the soil assessment.");
-      setSuccess(false);
+    } catch (err) {
+      setMessage(
+        err instanceof Error ? err.message : "Unable to complete soil assessment.",
+      );
     } finally {
       setSaving(false);
     }
   }
 
-  const fields = [
-    ["nitrogen", "Nitrogen (N)", "mg/kg", "e.g. 120", 2000],
-    ["phosphorus", "Phosphorus (P)", "mg/kg", "e.g. 45", 2000],
-    ["potassium", "Potassium (K)", "mg/kg", "e.g. 80", 2000],
-    ["ph", "Soil pH", "0–14", "e.g. 6.5", 14],
-    ["organic_matter", "Organic matter", "%", "e.g. 2.8", 100],
-    ["moisture", "Moisture content", "%", "e.g. 35", 100],
-  ] as const;
-
   return (
     <DashboardLayout>
-      <div className="mb-6">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#738174]">Field assessment</p>
-        <h1 className="mt-1 text-2xl font-bold">New soil analysis</h1>
+      {/* Page Header */}
+      <div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-end">
+        <div>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+            <Cpu size={12} /> AI Soil Health Assessment
+          </span>
+          <h2 className="mt-2 text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
+            New Field Soil Diagnostic
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Enter physical-chemical lab measurements or load a field scenario for instant crop suitability matching.
+          </p>
+        </div>
+
+        {/* Quick Scenario Presets */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-slate-400 uppercase tracking-wider mr-1">
+            Presets:
+          </span>
+          {presets.map((p) => (
+            <button
+              key={p.name}
+              type="button"
+              onClick={() => applyPreset(p.values)}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-800 transition-all"
+              title={p.desc}
+            >
+              {p.name}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <form onSubmit={submit} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <section className="rounded-2xl border border-[#e2e8dd] bg-white p-4 md:p-6">
-          <h2 className="font-bold">Laboratory measurements</h2>
-          <div className="mt-5 grid gap-4 sm:grid-cols-2">
-            <label className="text-sm font-medium">
-              Sample ID *
-              <input value={values.sample_code} onChange={(e) => setValues({ ...values, sample_code: e.target.value })} className="mt-2 w-full rounded-xl border border-[#dfe6da] px-3 py-3 outline-none focus:border-[#4b8a58]" />
-              {errors.sample_code && <span className="mt-1 block text-xs text-red-600">{errors.sample_code}</span>}
-            </label>
-            <label className="text-sm font-medium">
-              Farm / Field name
-              <input value={values.farm_field} onChange={(e) => setValues({ ...values, farm_field: e.target.value })} className="mt-2 w-full rounded-xl border border-[#dfe6da] px-3 py-3 outline-none focus:border-[#4b8a58]" />
-            </label>
-            {fields.map(([key, label, unit, placeholder, max]) => (
-              <label key={key} className="text-sm font-medium">
-                <span className="flex justify-between"><span>{label} *</span><span className="text-xs text-[#879287]">{unit}</span></span>
-                <input type="number" min={0} max={max} step="any" value={values[key]} onChange={(e) => setValues({ ...values, [key]: e.target.value })} placeholder={placeholder} className="mt-2 w-full rounded-xl border border-[#dfe6da] px-3 py-3 outline-none focus:border-[#4b8a58]" />
-                {errors[key] && <span className="mt-1 block text-xs text-red-600">{errors[key]}</span>}
-                {key === "organic_matter" && values[key] === "0" && <span className="mt-1 block text-xs text-amber-700">0% is unusual; please double-check the result.</span>}
-                {["nitrogen", "phosphorus", "potassium"].includes(key) && Number(values[key]) > 500 && <span className="mt-1 block text-xs text-amber-700">This value is unusual for the current mg/kg input; verify the unit.</span>}
-              </label>
-            ))}
-          </div>
-        </section>
-
-        <section className="rounded-2xl border border-[#e2e8dd] bg-white p-4 md:p-6">
-          <h2 className="font-bold">Soil image</h2>
-          <input ref={fileRef} type="file" accept="image/jpeg,image/png" className="hidden" onChange={(e) => selectFile(e.target.files?.[0])} />
-          <input ref={fallbackRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => selectFile(e.target.files?.[0])} />
-
-          <div className="mt-4 grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => setCameraOpen((open) => !open)} className="flex items-center justify-center gap-2 rounded-xl border border-[#dfe6da] px-3 py-3 text-sm font-semibold"><Camera size={17} /> Live camera</button>
-            <button type="button" onClick={() => fallbackRef.current?.click()} className="rounded-xl border border-[#dfe6da] px-3 py-3 text-sm font-semibold">Mobile capture</button>
-          </div>
-
-          {cameraOpen && (
-            <div className="mt-4">
-              <CameraCapture
-                onCapture={(captured) => {
-                  selectFile(captured);
-                  setCameraOpen(false);
-                }}
-                onClose={() => setCameraOpen(false)}
-              />
-            </div>
-          )}
-
-          <div onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); selectFile(event.dataTransfer.files?.[0]); }} onClick={() => !preview && fileRef.current?.click()} className="mt-4 cursor-pointer rounded-xl border-2 border-dashed border-[#dbe4d5] p-4 text-center">
-            {preview ? (
+      {/* Success Notification Alert */}
+      {successRecordId && (
+        <div className="mb-6 rounded-2xl border border-emerald-200 bg-emerald-50/90 p-5 shadow-sm">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 size={22} className="text-emerald-600 mt-0.5 shrink-0" />
               <div>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={preview} alt="Selected soil sample" className="mx-auto max-h-72 w-full rounded-lg object-contain" />
-                <div className="mt-3 flex justify-center gap-3">
-                  <button type="button" onClick={(event) => { event.stopPropagation(); fileRef.current?.click(); }} className="text-xs font-semibold text-[#34794a]">Replace</button>
-                  <button type="button" onClick={(event) => { event.stopPropagation(); setFile(null); setPreview(""); setProgress(0); }} className="text-xs font-semibold text-red-600">Remove</button>
+                <p className="font-bold text-emerald-950 text-base">{message}</p>
+                <p className="mt-1 text-xs text-emerald-700">
+                  Data points and computer-vision features are indexed in PostgreSQL. You can view its full crop diagnostic report in the records explorer.
+                </p>
+                <div className="mt-3 flex gap-3">
+                  <Link
+                    href={`/records?view=${successRecordId}`}
+                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800 shadow-sm"
+                  >
+                    <span>View Record Report</span>
+                    <ArrowRight size={13} />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setSuccessRecordId(null)}
+                    className="rounded-xl border border-emerald-300 px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSuccessRecordId(null)}
+              className="text-emerald-500 hover:text-emerald-700"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Error Notification Alert */}
+      {message && !successRecordId && (
+        <div className="mb-6 flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/90 p-4 text-sm text-rose-800">
+          <AlertCircle size={20} className="text-rose-600 shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <p className="font-bold">Assessment Verification Issue</p>
+            <p className="mt-0.5 text-xs text-rose-700">{message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMessage("")}
+            className="text-rose-500 hover:text-rose-700"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {/* Main Dual-Column Workspace */}
+      <form onSubmit={handleSubmit} className="grid gap-8 lg:grid-cols-12 items-start">
+        {/* Left Column: Form Inputs (7 cols) */}
+        <div className="lg:col-span-7 space-y-6">
+          {/* Section 1: Identification */}
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
+            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
+              <FileText size={16} className="text-emerald-600" />
+              1. Sample Identification
+            </h3>
+
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  Sample ID <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={values.sample_code}
+                  onChange={(e) =>
+                    setValues({ ...values, sample_code: e.target.value })
+                  }
+                  placeholder="e.g. FIELD-A2-2026"
+                  className={`mt-1.5 w-full rounded-xl border px-3.5 py-2.5 text-sm font-medium outline-none transition-all ${
+                    errors.sample_code
+                      ? "border-rose-400 bg-rose-50/30 text-rose-900 focus:ring-2 focus:ring-rose-200"
+                      : "border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                  }`}
+                />
+                {errors.sample_code && (
+                  <p className="mt-1 text-xs text-rose-600">{errors.sample_code}</p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  Farm / Field Name
+                </label>
+                <input
+                  type="text"
+                  value={values.farm_field}
+                  onChange={(e) =>
+                    setValues({ ...values, farm_field: e.target.value })
+                  }
+                  placeholder="e.g. Green Acres - Parcel #7"
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-medium outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition-all"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Section 2: Macronutrients (N, P, K) */}
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
+                <Leaf size={16} className="text-emerald-600" />
+                2. Primary Macronutrients (NPK)
+              </h3>
+              <span className="text-[11px] font-semibold text-slate-400">
+                Unit: mg/kg (ppm)
+              </span>
+            </div>
+
+            <div className="mt-4 grid gap-4 sm:grid-cols-3">
+              {/* Nitrogen */}
+              <div>
+                <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  <span>Nitrogen (N) *</span>
+                </label>
+                <div className="relative mt-1.5">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    max="2000"
+                    value={values.nitrogen}
+                    onChange={(e) =>
+                      setValues({ ...values, nitrogen: e.target.value })
+                    }
+                    placeholder="e.g. 140"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                  />
+                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium">
+                    mg/kg
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">Target: 100–160</p>
+                {errors.nitrogen && (
+                  <p className="mt-0.5 text-xs text-rose-600">{errors.nitrogen}</p>
+                )}
+              </div>
+
+              {/* Phosphorus */}
+              <div>
+                <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  <span>Phosphorus (P) *</span>
+                </label>
+                <div className="relative mt-1.5">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    max="2000"
+                    value={values.phosphorus}
+                    onChange={(e) =>
+                      setValues({ ...values, phosphorus: e.target.value })
+                    }
+                    placeholder="e.g. 45"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                  />
+                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium">
+                    mg/kg
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">Target: 30–60</p>
+                {errors.phosphorus && (
+                  <p className="mt-0.5 text-xs text-rose-600">{errors.phosphorus}</p>
+                )}
+              </div>
+
+              {/* Potassium */}
+              <div>
+                <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  <span>Potassium (K) *</span>
+                </label>
+                <div className="relative mt-1.5">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    max="2000"
+                    value={values.potassium}
+                    onChange={(e) =>
+                      setValues({ ...values, potassium: e.target.value })
+                    }
+                    placeholder="e.g. 110"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                  />
+                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium">
+                    mg/kg
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">Target: 80–140</p>
+                {errors.potassium && (
+                  <p className="mt-0.5 text-xs text-rose-600">{errors.potassium}</p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Section 3: Chemical & Physical (pH, OM, Moisture) */}
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
+            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
+              <Scale size={16} className="text-teal-600" />
+              3. Soil Chemical Balance & Moisture
+            </h3>
+
+            <div className="mt-4 grid gap-4 sm:grid-cols-3">
+              {/* Soil pH */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  Soil pH (0 – 14) *
+                </label>
+                <div className="relative mt-1.5">
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="14"
+                    value={values.ph}
+                    onChange={(e) => setValues({ ...values, ph: e.target.value })}
+                    placeholder="e.g. 6.8"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                  />
+                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium">
+                    pH
+                  </span>
+                </div>
+                {/* pH Scale Gradient bar */}
+                <div className="mt-2 h-1.5 w-full rounded-full bg-gradient-to-r from-red-500 via-emerald-500 to-blue-600 opacity-80" />
+                <div className="flex justify-between text-[10px] text-slate-400 mt-0.5">
+                  <span>Acidic (&lt;6)</span>
+                  <span className="text-emerald-600 font-semibold">6.0–7.5</span>
+                  <span>Alkaline (&gt;8)</span>
+                </div>
+                {errors.ph && (
+                  <p className="mt-0.5 text-xs text-rose-600">{errors.ph}</p>
+                )}
+              </div>
+
+              {/* Organic Matter */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  Organic Matter (%) *
+                </label>
+                <div className="relative mt-1.5">
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="100"
+                    value={values.organic_matter}
+                    onChange={(e) =>
+                      setValues({ ...values, organic_matter: e.target.value })
+                    }
+                    placeholder="e.g. 3.5"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                  />
+                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium">
+                    %
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">Ideal: &gt; 2.5%</p>
+                {errors.organic_matter && (
+                  <p className="mt-0.5 text-xs text-rose-600">
+                    {errors.organic_matter}
+                  </p>
+                )}
+              </div>
+
+              {/* Moisture Content */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  Moisture Content (%) *
+                </label>
+                <div className="relative mt-1.5">
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="100"
+                    value={values.moisture}
+                    onChange={(e) =>
+                      setValues({ ...values, moisture: e.target.value })
+                    }
+                    placeholder="e.g. 24"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                  />
+                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium">
+                    %
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">Ideal: 18% – 32%</p>
+                {errors.moisture && (
+                  <p className="mt-0.5 text-xs text-rose-600">{errors.moisture}</p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Section 4: Soil Visual Imagery & Camera Capture */}
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
+                <Camera size={16} className="text-emerald-600" />
+                4. Soil Visual Evidence (Optional)
+              </h3>
+              <span className="text-[11px] font-semibold text-slate-400">
+                JPEG / PNG up to 10MB
+              </span>
+            </div>
+
+            {/* If camera is open */}
+            {cameraOpen ? (
+              <div className="mt-4">
+                <CameraCapture
+                  onCapture={handleFileSelection}
+                  onClose={() => setCameraOpen(false)}
+                />
+              </div>
+            ) : file && preview ? (
+              /* Attached Image Preview */
+              <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
+                <div className="flex items-center gap-4">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={preview}
+                    alt="Attached soil preview"
+                    className="h-20 w-20 rounded-xl object-cover border border-emerald-200 shadow-xs"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="truncate text-sm font-bold text-slate-900">
+                      {file.name}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {(file.size / (1024 * 1024)).toFixed(2)} MB · {file.type}
+                    </p>
+                    <span className="inline-flex items-center gap-1 mt-1 text-[11px] font-bold text-emerald-700">
+                      <Check size={12} /> Ready for 224x224 CNN preprocessing
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFile(null);
+                      setPreview("");
+                    }}
+                    className="rounded-xl border border-rose-200 bg-white p-2 text-rose-600 hover:bg-rose-50"
+                    title="Remove attached image"
+                  >
+                    <X size={16} />
+                  </button>
                 </div>
               </div>
             ) : (
-              <div className="py-8">
-                <CloudUpload className="mx-auto text-[#66856a]" />
-                <p className="mt-3 text-sm font-semibold">Choose or drag a JPEG / PNG</p>
-                <p className="mt-1 text-xs text-[#8a968a]">Maximum 10 MB</p>
+              /* Drag & Drop or Camera Choice */
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 p-6 text-center hover:border-emerald-500 hover:bg-emerald-50/30 transition-all group"
+                >
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 group-hover:scale-105 transition-transform">
+                    <UploadCloud size={24} />
+                  </div>
+                  <p className="mt-2 text-xs font-bold text-slate-700">
+                    Upload Soil Photograph
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Click to browse files
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCameraOpen(true)}
+                  className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 p-6 text-center hover:border-emerald-500 hover:bg-emerald-50/30 transition-all group"
+                >
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-50 text-teal-600 group-hover:scale-105 transition-transform">
+                    <Camera size={24} />
+                  </div>
+                  <p className="mt-2 text-xs font-bold text-slate-700">
+                    Use Live Camera
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Environment camera lens
+                  </p>
+                </button>
+              </div>
+            )}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png"
+              className="hidden"
+              onChange={(e) => handleFileSelection(e.target.files?.[0])}
+            />
+          </div>
+
+          {/* Submission Bar */}
+          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <button
+              type="submit"
+              disabled={saving}
+              className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-6 py-3.5 text-sm font-bold text-white shadow-md shadow-emerald-600/20 hover:from-emerald-700 hover:to-teal-700 transition-all disabled:opacity-50"
+            >
+              <Save size={18} />
+              <span>
+                {saving
+                  ? progress > 0
+                    ? `Uploading Image (${progress}%)...`
+                    : "Saving Assessment..."
+                  : "Save Soil Assessment & Generate Advisory"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setValues(initialValues);
+                setFile(null);
+                setPreview("");
+                setErrors({});
+                setMessage("");
+                setSuccessRecordId(null);
+              }}
+              className="rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-all"
+            >
+              Reset
+            </button>
+          </div>
+        </div>
+
+        {/* Right Column: Real-Time AI Diagnostic & Crop Advisory (5 cols) */}
+        <div className="lg:col-span-5 space-y-6">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm sticky top-28">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-2">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                  <Sparkles size={16} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm">
+                    AI Agronomic Diagnostic
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Real-time neural health scoring & crop match
+                  </p>
+                </div>
+              </div>
+              {evaluating && (
+                <span className="text-[10px] font-bold text-emerald-600 animate-pulse">
+                  Evaluating...
+                </span>
+              )}
+            </div>
+
+            {liveAdvisory ? (
+              <div className="mt-5 space-y-5">
+                {/* Composite Health Score Badge */}
+                <div className="rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 p-5 text-white shadow-md">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                      Soil Health Index (SHI)
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                        liveAdvisory.rating_color === "emerald"
+                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                          : liveAdvisory.rating_color === "teal"
+                          ? "bg-teal-500/20 text-teal-300 border border-teal-500/30"
+                          : liveAdvisory.rating_color === "amber"
+                          ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                          : "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                      }`}
+                    >
+                      {liveAdvisory.rating}
+                    </span>
+                  </div>
+
+                  <div className="mt-3 flex items-baseline gap-2">
+                    <span className="text-4xl font-extrabold tracking-tight text-white">
+                      {liveAdvisory.overall_shi}
+                    </span>
+                    <span className="text-slate-400 text-sm font-semibold">/ 100</span>
+                  </div>
+
+                  {/* Progress bar */}
+                  <div className="mt-3 h-2 w-full rounded-full bg-slate-700 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        liveAdvisory.rating_color === "emerald"
+                          ? "bg-emerald-500"
+                          : liveAdvisory.rating_color === "teal"
+                          ? "bg-teal-400"
+                          : liveAdvisory.rating_color === "amber"
+                          ? "bg-amber-400"
+                          : "bg-rose-500"
+                      }`}
+                      style={{ width: `${liveAdvisory.overall_shi}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Specific Diagnostic Highlights */}
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+                    Chemical Status Analysis
+                  </p>
+                  <div className="grid gap-2">
+                    {/* pH */}
+                    <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 text-xs">
+                      <div className="flex justify-between font-bold text-slate-800">
+                        <span>Soil Reaction (pH {liveAdvisory.parameters.ph.value})</span>
+                        <span
+                          className={`font-semibold ${
+                            liveAdvisory.parameters.ph.level === "optimal"
+                              ? "text-emerald-700"
+                              : liveAdvisory.parameters.ph.level === "warning"
+                              ? "text-amber-700"
+                              : "text-rose-700"
+                          }`}
+                        >
+                          {liveAdvisory.parameters.ph.status}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-slate-600 leading-relaxed text-[11px]">
+                        {liveAdvisory.parameters.ph.advice}
+                      </p>
+                    </div>
+
+                    {/* Nitrogen */}
+                    <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 text-xs">
+                      <div className="flex justify-between font-bold text-slate-800">
+                        <span>Nitrogen ({liveAdvisory.parameters.nitrogen.value} mg/kg)</span>
+                        <span
+                          className={`font-semibold ${
+                            liveAdvisory.parameters.nitrogen.level === "optimal"
+                              ? "text-emerald-700"
+                              : "text-rose-700"
+                          }`}
+                        >
+                          {liveAdvisory.parameters.nitrogen.status}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-slate-600 leading-relaxed text-[11px]">
+                        {liveAdvisory.parameters.nitrogen.advice}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Recommended Crops Ranking */}
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+                    Target Crop Suitability (Top 3)
+                  </p>
+                  <div className="space-y-2.5">
+                    {liveAdvisory.crops.slice(0, 3).map((crop) => (
+                      <div
+                        key={crop.id}
+                        className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-2xs hover:border-emerald-300 transition-all"
+                      >
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <span className="font-bold text-slate-900 text-sm">
+                              {crop.name}
+                            </span>
+                            <span className="text-[11px] text-slate-400 ml-2">
+                              {crop.season}
+                            </span>
+                          </div>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-xs font-bold ${
+                              crop.suitability_score >= 80
+                                ? "bg-emerald-100 text-emerald-800"
+                                : crop.suitability_score >= 60
+                                ? "bg-teal-100 text-teal-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {crop.suitability_score}% Match
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-500 leading-normal">
+                          {crop.description}
+                        </p>
+                        <div className="mt-2 rounded-lg bg-emerald-50/60 p-2 text-[11px] text-emerald-900 font-medium border border-emerald-100">
+                          <span className="font-bold text-emerald-950">Nutrient Plan: </span>
+                          {crop.fertilizer_plan}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Fertilizer Amendment Recommendation */}
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                    Calculated Fertilizer Application (kg/ha)
+                  </p>
+                  <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                    <div className="rounded-lg bg-white p-2 border border-slate-200/80">
+                      <span className="text-[10px] text-slate-400 block font-semibold">
+                        Urea (46% N)
+                      </span>
+                      <span className="font-extrabold text-slate-900 text-sm">
+                        {liveAdvisory.fertilizer_recommendations.recommended_urea_kg_ha}
+                      </span>
+                      <span className="text-[10px] text-slate-400 block">kg/ha</span>
+                    </div>
+
+                    <div className="rounded-lg bg-white p-2 border border-slate-200/80">
+                      <span className="text-[10px] text-slate-400 block font-semibold">
+                        DAP (46% P)
+                      </span>
+                      <span className="font-extrabold text-slate-900 text-sm">
+                        {liveAdvisory.fertilizer_recommendations.recommended_dap_kg_ha}
+                      </span>
+                      <span className="text-[10px] text-slate-400 block">kg/ha</span>
+                    </div>
+
+                    <div className="rounded-lg bg-white p-2 border border-slate-200/80">
+                      <span className="text-[10px] text-slate-400 block font-semibold">
+                        MOP (60% K)
+                      </span>
+                      <span className="font-extrabold text-slate-900 text-sm">
+                        {liveAdvisory.fertilizer_recommendations.recommended_mop_kg_ha}
+                      </span>
+                      <span className="text-[10px] text-slate-400 block">kg/ha</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="py-16 text-center">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400 mx-auto mb-3">
+                  <FlaskConical size={26} />
+                </div>
+                <h4 className="font-bold text-slate-800 text-sm">
+                  Awaiting Soil Data Input
+                </h4>
+                <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto leading-relaxed">
+                  Enter macronutrients, pH, and organic matter or choose a preset to trigger real-time AI agronomic evaluation.
+                </p>
               </div>
             )}
           </div>
-
-          {progress > 0 && (
-            <div className="mt-4">
-              <div className="mb-1 flex justify-between text-xs"><span>Upload progress</span><span>{progress}%</span></div>
-              <div className="h-2 rounded-full bg-[#edf1ea]"><div className="h-2 rounded-full bg-[#4b8a58]" style={{ width: `${progress}%` }} /></div>
-            </div>
-          )}
-
-          {message && <p role="status" className={`mt-4 rounded-xl p-3 text-sm ${success ? "bg-[#edf5eb] text-[#34794a]" : "bg-red-50 text-red-700"}`}>{message}</p>}
-
-          <button type="submit" disabled={saving} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#34794a] px-4 py-3.5 text-sm font-semibold text-white disabled:opacity-60">
-            {saving ? <ImageIcon size={17} /> : <Save size={17} />}
-            {saving ? "Saving assessment..." : "Save soil assessment"}
-          </button>
-        </section>
+        </div>
       </form>
-
-      <section className="mt-6 grid gap-4 rounded-2xl border border-[#e2e8dd] bg-white p-5 md:grid-cols-3">
-        {[
-          ["Nitrogen", "Supports leaf growth and chlorophyll formation."],
-          ["Phosphorus", "Supports root development and energy transfer."],
-          ["Potassium", "Supports water regulation and stress tolerance."],
-          ["Soil pH", "Measures acidity or alkalinity and nutrient availability."],
-          ["Organic matter", "Indicates decomposed material that improves soil structure."],
-          ["Moisture", "Describes water available in the soil at measurement time."],
-        ].map(([title, description]) => (
-          <article key={title} className="border-l-2 border-[#93b79a] pl-3">
-            <h3 className="text-sm font-semibold">{title}</h3>
-            <p className="mt-1 text-xs leading-5 text-[#758176]">{description}</p>
-          </article>
-        ))}
-      </section>
     </DashboardLayout>
   );
 }

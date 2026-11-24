@@ -33,7 +33,80 @@ export interface SoilSummary {
   average_nitrogen: number | null;
   average_phosphorus: number | null;
   average_potassium: number | null;
+  average_organic_matter: number | null;
+  average_moisture: number | null;
   recent: SoilRecord[];
+}
+
+export interface CropRecommendation {
+  id: string;
+  name: string;
+  category: string;
+  season: string;
+  suitability_score: number;
+  recommendation_category: "Highly Recommended" | "Suitable with Amendments" | "Not Recommended";
+  description: string;
+  fertilizer_plan: string;
+}
+
+export interface ParameterEvaluation {
+  value: number;
+  status: string;
+  level: "optimal" | "warning" | "critical";
+  score: number;
+  advice: string;
+}
+
+export interface SoilAdvisory {
+  overall_shi: number;
+  rating: string;
+  rating_color: "emerald" | "teal" | "amber" | "rose";
+  parameters: {
+    ph: ParameterEvaluation;
+    nitrogen: ParameterEvaluation;
+    phosphorus: ParameterEvaluation;
+    potassium: ParameterEvaluation;
+    organic_matter: ParameterEvaluation;
+    moisture: ParameterEvaluation;
+  };
+  crops: CropRecommendation[];
+  fertilizer_recommendations: {
+    nitrogen_deficit_mg_kg: number;
+    phosphorus_deficit_mg_kg: number;
+    potassium_deficit_mg_kg: number;
+    recommended_urea_kg_ha: number;
+    recommended_dap_kg_ha: number;
+    recommended_mop_kg_ha: number;
+  };
+}
+
+export interface VisualAnalysisResult {
+  image_id: number;
+  soil_id: number | null;
+  original_filename: string | null;
+  analysis: {
+    width: number;
+    height: number;
+    dominant_color_hex: string;
+    mean_rgb: { r: number; g: number; b: number };
+    hsv: {
+      hue_degrees: number;
+      saturation_pct: number;
+      value_brightness_pct: number;
+    };
+    soil_tone: {
+      darkness_index: number;
+      organic_matter_visual_indicator: string;
+      redness_index: number;
+    };
+    texture: {
+      estimated_class: string;
+      description: string;
+      edge_density_pct: number;
+      sharpness_score: number;
+      illumination: string;
+    };
+  };
 }
 
 export function soilImageFileUrl(
@@ -45,7 +118,7 @@ export function soilImageFileUrl(
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 15000);
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
   let response: Response;
   try {
     response = await fetch(`${API_URL}${path}`, {
@@ -53,12 +126,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       signal: controller.signal,
     });
   } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw new Error("The request timed out. Please verify the backend connection.");
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error("The request timed out. Please verify that the backend server is running.");
     }
     throw error;
   } finally {
-    window.clearTimeout(timeout);
+    clearTimeout(timeoutId);
   }
   if (!response.ok) {
     let detail = "Request failed.";
@@ -79,9 +152,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const soilRecordsApi = {
-  list: () => request<SoilRecord[]>("/api/soil-records/"),
+  list: (search?: string) =>
+    request<SoilRecord[]>(`/api/soil-records/${search ? `?search=${encodeURIComponent(search)}` : ""}`),
   summary: () => request<SoilSummary>("/api/soil-records/summary"),
   get: (id: number) => request<SoilRecord>(`/api/soil-records/${id}`),
+  advisory: (id: number) => request<SoilAdvisory & { sample_code: string; farm_field?: string }>(`/api/soil-records/${id}/advisory`),
+  evaluate: (record: Omit<SoilRecord, "id" | "created_at">) =>
+    request<SoilAdvisory & { sample_code: string; farm_field?: string }>("/api/soil-records/evaluate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(record),
+    }),
   create: (record: Omit<SoilRecord, "id" | "created_at">) =>
     request<SoilRecord>("/api/soil-records/", {
       method: "POST",
@@ -96,22 +177,27 @@ export const soilRecordsApi = {
     }),
   remove: (id: number) =>
     request<void>(`/api/soil-records/${id}`, { method: "DELETE" }),
+  exportCsvUrl: () => `${API_URL}/api/soil-records/export/csv`,
 };
 
 export const soilImagesApi = {
   list: () => request<SoilImage[]>("/api/soil-images/"),
   get: (imageId: number) =>
     request<SoilImage>(`/api/soil-images/${imageId}`),
+  visualAnalysis: (imageId: number) =>
+    request<VisualAnalysisResult>(`/api/soil-images/${imageId}/visual-analysis`),
   remove: (imageId: number) =>
     request<void>(`/api/soil-images/${imageId}`, { method: "DELETE" }),
-  upload: (file: File, soilId: number, onProgress: (progress: number) => void) =>
+  upload: (file: File, soilId: number, onProgress?: (progress: number) => void) =>
     new Promise<SoilImage>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       const form = new FormData();
       form.append("file", file);
       xhr.open("POST", `${API_URL}/api/soil-images/upload?soil_id=${soilId}`);
       xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
+        if (event.lengthComputable && onProgress) {
+          onProgress(Math.round((event.loaded / event.total) * 100));
+        }
       };
       xhr.onload = () => {
         if (xhr.status >= 200 && xhr.status < 300) {
@@ -130,5 +216,11 @@ export const soilImagesApi = {
 };
 
 export async function getHealth() {
-  return request<{ status: string; database: string }>("/health");
+  return request<{
+    status: string;
+    database: string;
+    storage?: string;
+    version?: string;
+    migration_head?: string | null;
+  }>("/health");
 }

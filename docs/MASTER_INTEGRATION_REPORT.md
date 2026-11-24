@@ -15,6 +15,11 @@
 - Image gallery with original and processed file links.
 - Frontend production build.
 - Backend image processing tests.
+- Soil Health Index (SHI) agronomic evaluation engine.
+- 10-crop suitability matching and fertilizer deficit calculation.
+- OpenCV computer vision color and texture feature extraction.
+- CSV export endpoint (`/api/soil-records/export/csv`).
+- Port integration alignment on standard port 8010.
 
 ### IMPLEMENTED BUT NOT PHYSICALLY TESTED
 - Android Chrome camera capture and mobile permission behavior.
@@ -59,7 +64,7 @@ Backend:
 
 ```powershell
 cd E:\Projects\soil-analytics-system
-python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8001
+python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8010
 ```
 
 Frontend:

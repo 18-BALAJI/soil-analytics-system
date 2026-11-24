@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Camera, RotateCcw, X } from "lucide-react";
+import { Camera, Check, RotateCcw, X } from "lucide-react";
 
 export default function CameraCapture({
   onCapture,
@@ -16,6 +16,7 @@ export default function CameraCapture({
   const [active, setActive] = useState(false);
   const [loading, setLoading] = useState(false);
   const [capturedUrl, setCapturedUrl] = useState("");
+  const [capturedFile, setCapturedFile] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
 
@@ -35,7 +36,7 @@ export default function CameraCapture({
     video.addEventListener("loadedmetadata", markReady);
     video.addEventListener("canplay", markReady);
     void video.play().catch(() => {
-      setError("The live preview could not start. Check camera permissions.");
+      setError("The live preview could not start. Please check camera permissions.");
     });
     return () => {
       video.removeEventListener("loadedmetadata", markReady);
@@ -51,13 +52,13 @@ export default function CameraCapture({
     setError("");
     setReady(false);
     setLoading(true);
-    if (!window.isSecureContext) {
+    if (typeof window !== "undefined" && !window.isSecureContext) {
       setError("Camera access requires HTTPS or localhost.");
       setLoading(false);
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError("This browser does not support live camera access. Use the mobile camera fallback.");
+      setError("This browser does not support live camera access. Use file upload fallback.");
       setLoading(false);
       return;
     }
@@ -76,11 +77,11 @@ export default function CameraCapture({
       setActive(true);
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === "NotAllowedError") {
-        setError("Camera permission was denied. Allow camera access or use the mobile fallback.");
+        setError("Camera permission was denied. Allow camera access or upload an image file.");
       } else if (cause instanceof DOMException && cause.name === "NotReadableError") {
-        setError("The camera is already in use or unavailable.");
+        setError("The camera is already in use by another application.");
       } else {
-        setError("Unable to start the camera. Check browser permissions and try again.");
+        setError("Unable to initialize camera. Check browser permissions and try again.");
       }
     } finally {
       setLoading(false);
@@ -90,9 +91,16 @@ export default function CameraCapture({
   function capturePhoto() {
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (!video || !canvas || !active || !ready || video.readyState < 2 ||
-        video.videoWidth < 1 || video.videoHeight < 1) {
-      setError("The camera preview is not ready. Wait a moment and try again.");
+    if (
+      !video ||
+      !canvas ||
+      !active ||
+      !ready ||
+      video.readyState < 2 ||
+      video.videoWidth < 1 ||
+      video.videoHeight < 1
+    ) {
+      setError("The camera preview is not ready yet. Wait a moment and try again.");
       return;
     }
     canvas.width = video.videoWidth;
@@ -103,31 +111,38 @@ export default function CameraCapture({
       return;
     }
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        setError("The captured photograph was invalid. Please try again.");
-        return;
-      }
-      setCapturedUrl(URL.createObjectURL(blob));
-      stopStream();
-      const file = new File([blob], `soil-capture-${Date.now()}.jpg`, { type: "image/jpeg" });
-      canvas.dataset.fileReady = "true";
-      (canvas as HTMLCanvasElement & { capturedFile?: File }).capturedFile = file;
-    }, "image/jpeg", 0.92);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          setError("The captured photograph was invalid. Please try again.");
+          return;
+        }
+        setCapturedUrl(URL.createObjectURL(blob));
+        stopStream();
+        const file = new File(
+          [blob],
+          `soil-capture-${Date.now()}.jpg`,
+          { type: "image/jpeg" },
+        );
+        setCapturedFile(file);
+      },
+      "image/jpeg",
+      0.92,
+    );
   }
 
   function useCapturedPhoto() {
-    const file = (canvasRef.current as (HTMLCanvasElement & { capturedFile?: File }) | null)?.capturedFile;
-    if (!file) {
+    if (!capturedFile) {
       setError("No valid captured photograph is available.");
       return;
     }
-    onCapture(file);
+    onCapture(capturedFile);
   }
 
   function retake() {
     if (capturedUrl) URL.revokeObjectURL(capturedUrl);
     setCapturedUrl("");
+    setCapturedFile(null);
     setError("");
     void startCamera();
   }
@@ -138,46 +153,96 @@ export default function CameraCapture({
   }
 
   return (
-    <div className="rounded-2xl border border-[#dfe7da] bg-[#0d1f13] p-3 text-white">
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-semibold">Camera capture</span>
-        <button type="button" onClick={closeCamera} className="rounded-lg p-2 text-white/80 hover:bg-white/10" aria-label="Close camera"><X size={18} /></button>
+    <div className="rounded-2xl border border-slate-700 bg-slate-900 p-4 text-white shadow-2xl">
+      <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-2.5">
+        <div className="flex items-center gap-2">
+          <Camera size={18} className="text-emerald-400" />
+          <span className="text-sm font-bold tracking-tight">Live Soil Camera</span>
+        </div>
+        <button
+          type="button"
+          onClick={closeCamera}
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+          aria-label="Close camera"
+        >
+          <X size={18} />
+        </button>
       </div>
 
       {capturedUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={capturedUrl} alt="Captured soil photograph" className="aspect-[4/3] w-full rounded-xl object-contain" />
+        <img
+          src={capturedUrl}
+          alt="Captured soil photograph"
+          className="aspect-[4/3] w-full rounded-xl object-contain bg-black border border-slate-800"
+        />
       ) : active ? (
-        <video ref={videoRef} muted playsInline className="aspect-[4/3] w-full rounded-xl bg-black object-contain" />
+        <video
+          ref={videoRef}
+          muted
+          playsInline
+          className="aspect-[4/3] w-full rounded-xl bg-black object-contain border border-slate-800"
+        />
       ) : (
-        <div className="flex aspect-[4/3] flex-col items-center justify-center rounded-xl bg-[#16281b] px-6 text-center">
-          <Camera size={32} className="mb-3 text-[#91c79b]" />
-          <p className="text-sm font-medium">{loading ? "Starting camera..." : "Camera is ready to open"}</p>
-          <p className="mt-2 max-w-sm text-xs text-white/65">Use HTTPS or localhost and allow camera permission when prompted.</p>
+        <div className="flex aspect-[4/3] flex-col items-center justify-center rounded-xl bg-slate-800/80 px-6 text-center border border-slate-700">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-400 mb-3">
+            <Camera size={28} />
+          </div>
+          <p className="text-sm font-bold text-white">
+            {loading ? "Starting camera stream..." : "Camera ready to initialize"}
+          </p>
+          <p className="mt-1.5 max-w-xs text-xs text-slate-400">
+            For best accuracy, hold camera 10–15 cm directly above the soil sample in natural lighting.
+          </p>
         </div>
       )}
       <canvas ref={canvasRef} className="hidden" />
 
-      {error && <p role="alert" className="mt-3 rounded-lg bg-red-950/60 p-3 text-xs text-red-100">{error}</p>}
+      {error && (
+        <p
+          role="alert"
+          className="mt-3 rounded-xl bg-rose-950/80 border border-rose-800 p-3 text-xs text-rose-200"
+        >
+          {error}
+        </p>
+      )}
 
-      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className="mt-3.5 flex flex-wrap gap-2">
         {!active && !capturedUrl && (
-          <button type="button" onClick={startCamera} disabled={loading} className="col-span-2 rounded-lg bg-[#4b9a5c] px-4 py-3 text-sm font-semibold disabled:opacity-50 sm:col-span-3">
-            {loading ? "Opening camera..." : "Open camera"}
+          <button
+            type="button"
+            onClick={startCamera}
+            disabled={loading}
+            className="flex-1 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-3 text-xs font-bold text-white hover:from-emerald-700 hover:to-teal-700 transition-all disabled:opacity-50"
+          >
+            {loading ? "Opening Camera..." : "Start Camera Feed"}
           </button>
         )}
         {active && (
-          <button type="button" onClick={capturePhoto} disabled={!ready} className="col-span-2 rounded-lg bg-[#4b9a5c] px-4 py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-3">
-            {ready ? "Capture photo" : "Preparing camera..."}
+          <button
+            type="button"
+            onClick={capturePhoto}
+            disabled={!ready}
+            className="flex-1 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-3 text-xs font-bold text-white hover:from-emerald-700 hover:to-teal-700 transition-all disabled:opacity-50"
+          >
+            {ready ? "Snap Soil Photo" : "Stabilizing Lens..."}
           </button>
         )}
         {capturedUrl && (
           <>
-            <button type="button" onClick={retake} className="flex items-center justify-center gap-2 rounded-lg border border-white/20 px-3 py-3 text-sm font-semibold">
-              <RotateCcw size={16} /> Retake
+            <button
+              type="button"
+              onClick={retake}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-xs font-semibold text-white hover:bg-slate-700"
+            >
+              <RotateCcw size={14} /> Retake
             </button>
-            <button type="button" onClick={useCapturedPhoto} className="rounded-lg bg-[#4b9a5c] px-3 py-3 text-sm font-semibold">
-              Use this photo
+            <button
+              type="button"
+              onClick={useCapturedPhoto}
+              className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white hover:bg-emerald-700 shadow-lg shadow-emerald-900/40"
+            >
+              <Check size={16} /> Attach to Assessment
             </button>
           </>
         )}

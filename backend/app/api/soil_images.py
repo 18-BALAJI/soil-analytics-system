@@ -10,6 +10,7 @@ from backend.app.core.database import SessionLocal
 from backend.app.models import SoilImage, SoilRecord
 from backend.app.schemas.soil_image import SoilImageResponse
 from backend.app.services.image_processing import (
+    analyze_soil_visuals,
     preprocess_soil_image,
     validate_soil_image,
 )
@@ -120,6 +121,33 @@ def get_soil_image(image_id: int, db: Session = Depends(get_db)):
     if not image:
         raise HTTPException(status_code=404, detail="Soil image not found.")
     return to_response(image)
+
+
+@router.get("/{image_id}/visual-analysis")
+def get_soil_image_visual_analysis(image_id: int, db: Session = Depends(get_db)):
+    """Run computer vision color and texture analysis on a stored soil image."""
+    image = db.get(SoilImage, image_id)
+    if not image:
+        raise HTTPException(status_code=404, detail="Soil image not found.")
+
+    path = resolve_storage_path(image.image_path)
+    if not path or not path.is_file():
+        # Fall back to processed path if original is missing
+        path = resolve_storage_path(image.processed_image_path)
+    if not path or not path.is_file():
+        raise HTTPException(status_code=404, detail="Image file not found on disk.")
+
+    try:
+        analysis = analyze_soil_visuals(path)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Visual analysis failed: {str(exc)}") from exc
+
+    return {
+        "image_id": image.image_id,
+        "soil_id": image.soil_id,
+        "original_filename": image.original_filename,
+        "analysis": analysis,
+    }
 
 
 @router.get("/{image_id}/file")

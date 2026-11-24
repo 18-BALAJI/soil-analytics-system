@@ -1,5 +1,5 @@
 export const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001";
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8010";
 
 export interface SoilRecord {
   id: number;

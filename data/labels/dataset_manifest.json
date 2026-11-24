@@ -1,0 +1,15 @@
+{
+  "dataset": "SoilSense AI soil image dataset",
+  "status": "pending",
+  "records": [],
+  "record_schema": {
+    "image_id": "",
+    "filename": "",
+    "source": "",
+    "license": "",
+    "soil_category": "",
+    "label": "",
+    "collection_date": "",
+    "split": "train|validation|test"
+  }
+}

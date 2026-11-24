@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!**/.env.local.example
 
 # Python
 __pycache__/
@@ -26,9 +27,13 @@ data/labels/*
 !data/processed/.gitkeep
 !data/external/.gitkeep
 !data/labels/.gitkeep
+!data/labels/dataset_manifest.json
 
 # Uploaded files
 uploads/
+
+# Legacy nested repository archived outside the workspace.
+/soil-analytics-system/
 
 # Logs
 *.log

@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from sqlalchemy import DateTime, Float, Integer, String, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.core.database import Base
 
@@ -22,6 +22,11 @@ class SoilRecord(Base):
         nullable=False,
     )
 
+    farm_field: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+
     nitrogen: Mapped[float] = mapped_column(Float, nullable=False)
     phosphorus: Mapped[float] = mapped_column(Float, nullable=False)
     potassium: Mapped[float] = mapped_column(Float, nullable=False)
@@ -39,4 +44,9 @@ class SoilRecord(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False,
+    )
+
+    soil_images: Mapped[list["SoilImage"]] = relationship(
+        back_populates="soil_record",
+        passive_deletes=True,
     )

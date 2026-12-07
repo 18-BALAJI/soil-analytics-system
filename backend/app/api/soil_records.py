@@ -7,15 +7,34 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import SessionLocal
-from backend.app.models import SoilRecord
+from backend.app.models import SoilImage, SoilRecord
 from backend.app.schemas.soil_record import (
     SoilRecordCreate,
     SoilRecordUpdate,
     SoilRecordResponse,
 )
-from backend.app.services.soil_advisory import evaluate_soil_health
+from backend.app.services.image_processing import analyze_soil_visuals
+from backend.app.services.ml import predict_npk_deficiency
+from backend.app.services.reporting import generate_soil_health_pdf
+from backend.app.services.soil_advisory import (
+    analyze_soil_degradation_trends,
+    evaluate_soil_health,
+)
+from backend.app.services.storage import resolve_storage_path
+from backend.app.core.auth_dependencies import CurrentUser, get_current_user
 
-router = APIRouter(prefix="/api/soil-records", tags=["Soil Records"])
+router = APIRouter(prefix="/api/soil-records", tags=["Soil Records"], dependencies=[Depends(get_current_user)])
+
+
+def _can_see_all(user) -> bool:
+    return bool({role.name for role in user.roles}.intersection({"ADMIN", "AGRONOMIST"}))
+
+
+def _get_visible_record(db: Session, record_id: int, user):
+    record = db.get(SoilRecord, record_id)
+    if not record or (not _can_see_all(user) and record.owner_id != user.id):
+        raise HTTPException(status_code=404, detail="Soil record not found")
+    return record
 
 
 def get_db():
@@ -27,8 +46,11 @@ def get_db():
 
 
 @router.get("/summary")
-def get_soil_summary(db: Session = Depends(get_db)):
-    count, average_ph, average_n, average_p, average_k = db.query(
+def get_soil_summary(user: CurrentUser, db: Session = Depends(get_db)):
+    base = db.query(SoilRecord)
+    if not _can_see_all(user):
+        base = base.filter(SoilRecord.owner_id == user.id)
+    count, average_ph, average_n, average_p, average_k = base.with_entities(
         func.count(SoilRecord.id),
         func.avg(SoilRecord.ph),
         func.avg(SoilRecord.nitrogen),
@@ -47,11 +69,11 @@ def get_soil_summary(db: Session = Depends(get_db)):
             "recent": [],
         }
 
-    avg_om = db.query(func.avg(SoilRecord.organic_matter)).scalar()
-    avg_moisture = db.query(func.avg(SoilRecord.moisture)).scalar()
+    avg_om = base.with_entities(func.avg(SoilRecord.organic_matter)).scalar()
+    avg_moisture = base.with_entities(func.avg(SoilRecord.moisture)).scalar()
 
     recent = (
-        db.query(SoilRecord)
+        base
         .order_by(SoilRecord.created_at.desc(), SoilRecord.id.desc())
         .limit(5)
         .all()
@@ -72,9 +94,12 @@ def get_soil_summary(db: Session = Depends(get_db)):
 
 
 @router.get("/export/csv")
-def export_soil_records_csv(db: Session = Depends(get_db)):
+def export_soil_records_csv(user: CurrentUser, db: Session = Depends(get_db)):
     """Export all soil records as a downloadable CSV."""
-    records = db.query(SoilRecord).order_by(SoilRecord.created_at.desc(), SoilRecord.id.desc()).all()
+    query = db.query(SoilRecord)
+    if not _can_see_all(user):
+        query = query.filter(SoilRecord.owner_id == user.id)
+    records = query.order_by(SoilRecord.created_at.desc(), SoilRecord.id.desc()).all()
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow([
@@ -113,7 +138,7 @@ def export_soil_records_csv(db: Session = Depends(get_db)):
 
 
 @router.post("/evaluate")
-def evaluate_soil_data(record: SoilRecordCreate):
+def evaluate_soil_data(record: SoilRecordCreate, user: CurrentUser):
     """Directly evaluate soil parameters without requiring database persistence."""
     advisory = evaluate_soil_health(
         nitrogen=record.nitrogen,
@@ -130,12 +155,80 @@ def evaluate_soil_data(record: SoilRecordCreate):
     }
 
 
+@router.get("/trends")
+def get_soil_degradation_trends(
+    user: CurrentUser,
+    farm_field: str | None = Query(default=None, description="Optional farm/field filter"),
+    db: Session = Depends(get_db),
+):
+    """Compute multi-sample degradation slopes, projections, and Degradation Risk Index."""
+    query = db.query(SoilRecord)
+    if not _can_see_all(user):
+        query = query.filter(SoilRecord.owner_id == user.id)
+    records = query.order_by(SoilRecord.created_at.asc(), SoilRecord.id.asc()).all()
+    return analyze_soil_degradation_trends(records, farm_field=farm_field)
+
+
+@router.get("/{record_id}/report.pdf")
+def download_soil_record_pdf_report(
+    record_id: int,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    """Generate and download an A4 PDF Soil Health & Crop Advisory Report."""
+    record = _get_visible_record(db, record_id, user)
+    advisory = evaluate_soil_health(
+        nitrogen=record.nitrogen,
+        phosphorus=record.phosphorus,
+        potassium=record.potassium,
+        ph=record.ph,
+        organic_matter=record.organic_matter,
+        moisture=record.moisture,
+    )
+    ml_pred = predict_npk_deficiency(
+        {
+            "nitrogen": record.nitrogen,
+            "phosphorus": record.phosphorus,
+            "potassium": record.potassium,
+            "ph": record.ph,
+            "organic_matter": record.organic_matter,
+            "moisture": record.moisture,
+        }
+    )
+
+    visual_analysis = None
+    latest_img = (
+        db.query(SoilImage)
+        .filter(SoilImage.soil_id == record.id)
+        .order_by(SoilImage.uploaded_at.desc(), SoilImage.image_id.desc())
+        .first()
+    )
+    if latest_img:
+        path = resolve_storage_path(latest_img.image_path) or resolve_storage_path(latest_img.processed_image_path)
+        if path and path.is_file():
+            try:
+                visual_analysis = analyze_soil_visuals(path)
+            except Exception:
+                visual_analysis = None
+
+    pdf_bytes = generate_soil_health_pdf(
+        record=SoilRecordResponse.model_validate(record).model_dump(),
+        advisory=advisory,
+        ml_prediction=ml_pred,
+        visual_analysis=visual_analysis,
+    )
+    safe_code = "".join(ch for ch in record.sample_code if ch.isalnum() or ch in ("-", "_")) or f"record_{record.id}"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=SoilSense_Report_{safe_code}.pdf"},
+    )
+
+
 @router.get("/{record_id}/advisory")
-def get_soil_record_advisory(record_id: int, db: Session = Depends(get_db)):
+def get_soil_record_advisory(record_id: int, user: CurrentUser, db: Session = Depends(get_db)):
     """Get agronomic evaluation, health index, and crop recommendations for a saved record."""
-    record = db.get(SoilRecord, record_id)
-    if not record:
-        raise HTTPException(status_code=404, detail="Soil record not found")
+    record = _get_visible_record(db, record_id, user)
 
     advisory = evaluate_soil_health(
         nitrogen=record.nitrogen,
@@ -161,6 +254,7 @@ def get_soil_record_advisory(record_id: int, db: Session = Depends(get_db)):
 )
 def create_soil_record(
     record: SoilRecordCreate,
+    user: CurrentUser,
     db: Session = Depends(get_db),
 ):
     existing = db.query(SoilRecord).filter(
@@ -173,7 +267,7 @@ def create_soil_record(
             detail="Sample code already exists",
         )
 
-    new_record = SoilRecord(**record.model_dump())
+    new_record = SoilRecord(**record.model_dump(), owner_id=user.id)
 
     db.add(new_record)
     try:
@@ -188,12 +282,15 @@ def create_soil_record(
 
 @router.get("/", response_model=list[SoilRecordResponse])
 def get_soil_records(
+    user: CurrentUser,
     search: str | None = Query(default=None, description="Search sample code or farm/field"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
     query = db.query(SoilRecord)
+    if not _can_see_all(user):
+        query = query.filter(SoilRecord.owner_id == user.id)
     if search and search.strip():
         term = f"%{search.strip().upper()}%"
         query = query.filter(
@@ -211,25 +308,18 @@ def get_soil_records(
 
 
 @router.get("/{record_id}", response_model=SoilRecordResponse)
-def get_soil_record(record_id: int, db: Session = Depends(get_db)):
-    record = db.get(SoilRecord, record_id)
-
-    if not record:
-        raise HTTPException(status_code=404, detail="Soil record not found")
-
-    return record
+def get_soil_record(record_id: int, user: CurrentUser, db: Session = Depends(get_db)):
+    return _get_visible_record(db, record_id, user)
 
 
 @router.patch("/{record_id}", response_model=SoilRecordResponse)
 def update_soil_record(
     record_id: int,
+    user: CurrentUser,
     updates: SoilRecordUpdate,
     db: Session = Depends(get_db),
 ):
-    record = db.get(SoilRecord, record_id)
-
-    if not record:
-        raise HTTPException(status_code=404, detail="Soil record not found")
+    record = _get_visible_record(db, record_id, user)
 
     changes = updates.model_dump(exclude_unset=True)
     if "sample_code" in changes and changes["sample_code"] is not None:
@@ -258,11 +348,8 @@ def update_soil_record(
 
 
 @router.delete("/{record_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_soil_record(record_id: int, db: Session = Depends(get_db)):
-    record = db.get(SoilRecord, record_id)
-
-    if not record:
-        raise HTTPException(status_code=404, detail="Soil record not found")
+def delete_soil_record(record_id: int, user: CurrentUser, db: Session = Depends(get_db)):
+    record = _get_visible_record(db, record_id, user)
 
     db.delete(record)
     try:

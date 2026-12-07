@@ -431,6 +431,14 @@ function RecordsContent() {
                 </h3>
               </div>
               <div className="flex items-center gap-2">
+                <a
+                  href={soilRecordsApi.reportPdfUrl(selectedRecord.id)}
+                  download
+                  className="flex items-center gap-1.5 rounded-xl bg-[#174b35] px-3 py-2 text-xs font-semibold text-white hover:bg-[#103c2a] transition-all"
+                >
+                  <FileSpreadsheet size={13} />
+                  <span>PDF Report</span>
+                </a>
                 <button
                   type="button"
                   onClick={() => setIsEditing(!isEditing)}

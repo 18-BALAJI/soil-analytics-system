@@ -9,22 +9,33 @@ import {
   Check,
   CheckCircle2,
   Cpu,
+  Download,
   FileText,
   FlaskConical,
+  HelpCircle,
   Leaf,
   Save,
   Scale,
   Sparkles,
+  Square,
   UploadCloud,
+  Volume2,
   X,
 } from "lucide-react";
 import DashboardLayout from "../components/DashboardLayout";
 import CameraCapture from "../components/CameraCapture";
 import {
+  FullAssessmentResult,
+  MlModelStatus,
+  MlPredictionResponse,
   SoilAdvisory,
+  advisoryApi,
+  assessmentsApi,
+  mlApi,
   soilImagesApi,
   soilRecordsApi,
 } from "../lib/api";
+import { LANGUAGE_NAMES, useI18n } from "../lib/i18n";
 
 const presets = [
   {
@@ -96,12 +107,34 @@ export default function AnalysisPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [successRecordId, setSuccessRecordId] = useState<number | null>(null);
+  const [savedFusion, setSavedFusion] = useState<FullAssessmentResult | null>(null);
 
-  // Live AI diagnostic preview state
+  // Live AI diagnostic preview state (Rule-based vs ML Classifier kept strictly separate)
+  const { lang, t } = useI18n();
   const [liveAdvisory, setLiveAdvisory] = useState<SoilAdvisory | null>(null);
+  const [mlStatus, setMlStatus] = useState<MlModelStatus | null>(null);
+  const [mlPrediction, setMlPrediction] = useState<MlPredictionResponse | null>(null);
   const [evaluating, setEvaluating] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [voiceNote, setVoiceNote] = useState("");
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mobileCameraInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    mlApi.status()
+      .then((res) => {
+        if (active) setMlStatus(res);
+      })
+      .catch(() => {
+        if (active) setMlStatus(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Revoke object URL on unmount or file change
   useEffect(() => {
@@ -110,7 +143,7 @@ export default function AnalysisPage() {
     };
   }, [preview]);
 
-  // Debounced live AI evaluation whenever numeric inputs change
+  // Debounced live evaluation whenever numeric inputs change
   useEffect(() => {
     const n = parseFloat(values.nitrogen);
     const p = parseFloat(values.phosphorus);
@@ -133,8 +166,8 @@ export default function AnalysisPage() {
     ) {
       const timer = setTimeout(() => {
         setEvaluating(true);
-        soilRecordsApi
-          .evaluate({
+        Promise.allSettled([
+          soilRecordsApi.evaluate({
             sample_code: values.sample_code || "PREVIEW",
             farm_field: values.farm_field || null,
             nitrogen: n,
@@ -143,12 +176,19 @@ export default function AnalysisPage() {
             ph: ph,
             organic_matter: om,
             moisture: m,
-          })
-          .then((res) => {
-            setLiveAdvisory(res);
-          })
-          .catch(() => {
-            // Silently ignore evaluation errors during live typing
+          }),
+          mlApi.predictNutrientDeficiency({
+            nitrogen: n,
+            phosphorus: p,
+            potassium: k,
+            ph: ph,
+            organic_matter: om,
+            moisture: m,
+          }),
+        ])
+          .then(([ruleRes, mlRes]) => {
+            if (ruleRes.status === "fulfilled") setLiveAdvisory(ruleRes.value);
+            if (mlRes.status === "fulfilled") setMlPrediction(mlRes.value);
           })
           .finally(() => {
             setEvaluating(false);
@@ -159,6 +199,7 @@ export default function AnalysisPage() {
     } else {
       const clearTimer = setTimeout(() => {
         setLiveAdvisory(null);
+        setMlPrediction(null);
       }, 0);
       return () => clearTimeout(clearTimer);
     }
@@ -227,6 +268,61 @@ export default function AnalysisPage() {
     return Object.keys(nextErrors).length === 0;
   }
 
+  function stopVoice() {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeaking(false);
+  }
+
+  async function speakAdvisory() {
+    if (!liveAdvisory) return;
+    if (speaking) {
+      stopVoice();
+      return;
+    }
+    setSpeaking(true);
+    setVoiceNote("");
+    try {
+      const res = await advisoryApi.speak({
+        nitrogen: Number(values.nitrogen),
+        phosphorus: Number(values.phosphorus),
+        potassium: Number(values.potassium),
+        ph: Number(values.ph),
+        organic_matter: Number(values.organic_matter),
+        moisture: Number(values.moisture),
+        language: lang,
+      });
+      if (res.provider === "sarvam_ai" && res.audio_base64) {
+        const audio = new Audio(`data:${res.mime_type || "audio/wav"};base64,${res.audio_base64}`);
+        audioRef.current = audio;
+        audio.onended = () => setSpeaking(false);
+        audio.onerror = () => setSpeaking(false);
+        await audio.play();
+        setVoiceNote(`Sarvam AI (${LANGUAGE_NAMES[lang]})`);
+        return;
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(res.text);
+        utter.lang = res.language_code;
+        utter.onend = () => setSpeaking(false);
+        utter.onerror = () => setSpeaking(false);
+        window.speechSynthesis.speak(utter);
+        setVoiceNote(`${LANGUAGE_NAMES[lang]} readout`);
+        return;
+      }
+      setVoiceNote(res.text);
+      setSpeaking(false);
+    } catch {
+      setSpeaking(false);
+    }
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!validate()) return;
@@ -234,6 +330,7 @@ export default function AnalysisPage() {
     setSaving(true);
     setMessage("");
     setSuccessRecordId(null);
+    setSavedFusion(null);
 
     try {
       // 1. Persist the soil record
@@ -264,6 +361,8 @@ export default function AnalysisPage() {
         }
       }
 
+      const full = await assessmentsApi.get(record.id).catch(() => null);
+      setSavedFusion(full);
       setSuccessRecordId(record.id);
       setMessage(
         `Assessment for "${record.sample_code}" saved and analyzed successfully!`,
@@ -327,9 +426,23 @@ export default function AnalysisPage() {
               <div>
                 <p className="font-bold text-emerald-950 text-base">{message}</p>
                 <p className="mt-1 text-xs text-emerald-700">
-                  Data points and computer-vision features are indexed in PostgreSQL. You can view its full crop diagnostic report in the records explorer.
+                  Data points and computer-vision features are indexed in PostgreSQL. You can view its full crop diagnostic report or download the printable A4 PDF.
                 </p>
-                <div className="mt-3 flex gap-3">
+                {savedFusion?.cnn_soil_classification?.available && (
+                  <div className="mt-2.5 rounded-xl border border-indigo-200 bg-white/90 p-3 text-xs text-slate-800">
+                    <p className="font-bold text-indigo-800">
+                      CNN Physical Soil Grading ({savedFusion.cnn_soil_classification.backbone}):{" "}
+                      {savedFusion.cnn_soil_classification.prediction} (
+                      {Math.round((savedFusion.cnn_soil_classification.confidence || 0) * 100)}%)
+                    </p>
+                    {savedFusion.cross_modal_notes && savedFusion.cross_modal_notes.length > 0 && (
+                      <p className="mt-1 text-[11px] text-slate-600">
+                        {savedFusion.cross_modal_notes[0]}
+                      </p>
+                    )}
+                  </div>
+                )}
+                <div className="mt-3 flex flex-wrap gap-3">
                   <Link
                     href={`/records?view=${successRecordId}`}
                     className="inline-flex items-center gap-1 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800 shadow-sm"
@@ -337,9 +450,29 @@ export default function AnalysisPage() {
                     <span>View Record Report</span>
                     <ArrowRight size={13} />
                   </Link>
+                  <a
+                    href={soilRecordsApi.reportPdfUrl(successRecordId)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <Download size={13} />
+                    <span>Download PDF Report</span>
+                  </a>
+                  {savedFusion && savedFusion.images.length > 0 && (
+                    <Link
+                      href="/images"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-50"
+                    >
+                      <span>Inspect Grad-CAM</span>
+                    </Link>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setSuccessRecordId(null)}
+                    onClick={() => {
+                      setSuccessRecordId(null);
+                      setSavedFusion(null);
+                    }}
                     className="rounded-xl border border-emerald-300 px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
                   >
                     Dismiss
@@ -444,6 +577,9 @@ export default function AnalysisPage() {
               <div>
                 <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
                   <span>Nitrogen (N) *</span>
+                  <span title="Available nitrogen (mg/kg). Drives vegetative leaf growth; optimal 100-160 mg/kg." className="text-slate-400 cursor-help">
+                    <HelpCircle size={13} />
+                  </span>
                 </label>
                 <div className="relative mt-1.5">
                   <input
@@ -472,6 +608,9 @@ export default function AnalysisPage() {
               <div>
                 <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
                   <span>Phosphorus (P) *</span>
+                  <span title="Available phosphorus (mg/kg). Essential for root development and flowering; optimal 30-60 mg/kg." className="text-slate-400 cursor-help">
+                    <HelpCircle size={13} />
+                  </span>
                 </label>
                 <div className="relative mt-1.5">
                   <input
@@ -500,6 +639,9 @@ export default function AnalysisPage() {
               <div>
                 <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
                   <span>Potassium (K) *</span>
+                  <span title="Exchangeable potassium (mg/kg). Regulates water uptake and drought resilience; optimal 80-140 mg/kg." className="text-slate-400 cursor-help">
+                    <HelpCircle size={13} />
+                  </span>
                 </label>
                 <div className="relative mt-1.5">
                   <input
@@ -724,6 +866,23 @@ export default function AnalysisPage() {
               className="hidden"
               onChange={(e) => handleFileSelection(e.target.files?.[0])}
             />
+            <input
+              ref={mobileCameraInputRef}
+              type="file"
+              accept="image/jpeg,image/png"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => handleFileSelection(e.target.files?.[0])}
+            />
+            <div className="mt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => mobileCameraInputRef.current?.click()}
+                className="text-[11px] font-semibold text-teal-700 hover:underline"
+              >
+                Or open native Android rear camera (capture=environment)
+              </button>
+            </div>
           </div>
 
           {/* Submission Bar */}
@@ -770,10 +929,10 @@ export default function AnalysisPage() {
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-900 text-sm">
-                    AI Agronomic Diagnostic
+                    Rule-Based Agronomic Advisory
                   </h3>
                   <p className="text-[11px] text-slate-400">
-                    Real-time neural health scoring & crop match
+                    Threshold heuristics &amp; crop suitability (not ML probabilities)
                   </p>
                 </div>
               </div>
@@ -783,6 +942,22 @@ export default function AnalysisPage() {
                 </span>
               )}
             </div>
+
+            {liveAdvisory && (
+              <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200/70 bg-emerald-50/50 px-3 py-2">
+                <button
+                  type="button"
+                  onClick={() => void speakAdvisory()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#174b35] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#103c2a]"
+                >
+                  {speaking ? <Square size={12} /> : <Volume2 size={14} />}
+                  <span>{speaking ? t("stop_audio") : t("listen_advisory")}</span>
+                </button>
+                <span className="text-[11px] font-medium text-emerald-800 truncate">
+                  {voiceNote || LANGUAGE_NAMES[lang]}
+                </span>
+              </div>
+            )}
 
             {liveAdvisory ? (
               <div className="mt-5 space-y-5">
@@ -970,10 +1145,79 @@ export default function AnalysisPage() {
                   Awaiting Soil Data Input
                 </h4>
                 <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto leading-relaxed">
-                  Enter macronutrients, pH, and organic matter or choose a preset to trigger real-time AI agronomic evaluation.
+                  Enter macronutrients, pH, and organic matter or choose a preset to trigger rule-based evaluation and ML classification.
                 </p>
               </div>
             )}
+
+            {/* Strictly Separate ML Gradient-Boosted NPK Classification Panel */}
+            <div className="mt-6 border-t border-slate-100 pt-5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Cpu size={16} className="text-indigo-600" />
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    ML NPK Classifier (GradientBoosting)
+                  </h4>
+                </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    (mlPrediction?.available ?? mlStatus?.available)
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-amber-100 text-amber-800"
+                  }`}
+                >
+                  {(mlPrediction?.available ?? mlStatus?.available)
+                    ? `Trained v${mlPrediction?.model_version || mlStatus?.model_version || "1.0.0"}`
+                    : "Not Trained"}
+                </span>
+              </div>
+
+              {mlPrediction?.available && mlPrediction.predictions ? (
+                <div className="mt-3 space-y-2">
+                  {(
+                    [
+                      ["Nitrogen", mlPrediction.predictions.nitrogen_status],
+                      ["Phosphorus", mlPrediction.predictions.phosphorus_status],
+                      ["Potassium", mlPrediction.predictions.potassium_status],
+                    ] as const
+                  ).map(([label, pred]) => (
+                    <div
+                      key={label}
+                      className="flex items-center justify-between rounded-xl border border-indigo-100 bg-indigo-50/40 px-3 py-2 text-xs"
+                    >
+                      <span className="font-bold text-slate-800">{label}</span>
+                      <div className="text-right">
+                        <span className="font-bold text-indigo-800">
+                          {pred.classification}
+                        </span>
+                        {pred.probabilities && (
+                          <span className="ml-2 text-[10px] text-slate-500">
+                            (
+                            {Math.round(
+                              (pred.probabilities[pred.classification] ?? 0) * 100,
+                            )}
+                            % conf.)
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/60 p-3 text-[11px] text-amber-900">
+                  <p className="font-bold">
+                    {mlPrediction?.status ||
+                      mlStatus?.status ||
+                      "NOT_TRAINED: INSUFFICIENT_VALIDATED_LABELS"}
+                  </p>
+                  <p className="mt-1 text-amber-800 leading-relaxed">
+                    {mlPrediction?.message ||
+                      mlStatus?.reason ||
+                      "No trained ML model is available; rule-based outputs above are heuristic only."}
+                  </p>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </form>

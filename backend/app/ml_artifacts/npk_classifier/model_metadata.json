@@ -1,0 +1,27 @@
+{
+  "available": false,
+  "status": "NOT_TRAINED: INSUFFICIENT_VALIDATED_LABELS",
+  "model_version": null,
+  "trained_at": null,
+  "dataset_source": "SoilHealthDB_V1 (checked & rejected: mixed units, no moisture, no NPK deficiency labels)",
+  "dataset_license": "CC-BY-4.0",
+  "feature_columns": [
+    "nitrogen",
+    "phosphorus",
+    "potassium",
+    "ph",
+    "organic_matter",
+    "moisture"
+  ],
+  "targets": [
+    "nitrogen_status",
+    "phosphorus_status",
+    "potassium_status"
+  ],
+  "classes": [
+    "Deficient",
+    "Sufficient",
+    "Excessive"
+  ],
+  "reason": "No validated laboratory NPK-deficiency dataset file found with matching units and agronomist-reviewed target labels."
+}

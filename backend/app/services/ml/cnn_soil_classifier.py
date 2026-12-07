@@ -1,0 +1,463 @@
+"""PyTorch CNN Soil Texture / Particle-Size Classifier & Grad-CAM Explainability.
+
+Trains a ResNet-18 (or EfficientNet-B0) transfer-learning classifier on curated
+close-range soil imagery labeled from genuine laboratory sieve/sedimentation
+particle-size distribution (PSD) CSVs under ISO 14688 / ASTM D2487 thresholds:
+- Fine-Grained (Silt/Clay): fines < 0.063 mm >= 50%
+- Medium-Grained (Sand/Loam): fines < 50% and pass < 2.0 mm >= 50%
+- Coarse-Grained (Gravelly): pass < 2.0 mm < 50%
+
+Enforces sample-grouped splits from `dataset_manifest.json`, applies
+`augment_training_image(..., is_training=True)` strictly to training samples,
+and generates genuine PyTorch Grad-CAM visual heatmaps on the final conv block.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import random
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+from PIL import Image
+from sklearn.metrics import (
+    balanced_accuracy_score,
+    classification_report,
+    confusion_matrix,
+    f1_score,
+)
+
+from backend.app.services.image_processing import (
+    augment_training_image,
+    color_correct_soil_image,
+)
+
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+MANIFEST_PATH = PROJECT_ROOT / "data" / "labels" / "dataset_manifest.json"
+CNN_ARTIFACTS_DIR = PROJECT_ROOT / "backend" / "app" / "ml_artifacts" / "cnn_soil"
+CHECKPOINT_FILENAME = "soil_cnn_v1.pt"
+CNN_METADATA_FILENAME = "cnn_metadata.json"
+
+PSD_CLASSES = [
+    "Fine-Grained (Silt/Clay)",
+    "Medium-Grained (Sand/Loam)",
+    "Coarse-Grained (Gravelly)",
+]
+CNN_NOT_TRAINED_STATUS = "NOT_TRAINED: NO_CNN_CHECKPOINT"
+CNN_VERSION = "1.0.0"
+
+IMAGENET_MEAN = [0.485, 0.456, 0.406]
+IMAGENET_STD = [0.229, 0.224, 0.225]
+
+
+def classify_psd_csv(csv_path: Path) -> str | None:
+    """Derive physical soil grading class directly from measured sieve/sedimentation CSV."""
+    if not csv_path.is_file():
+        return None
+    with csv_path.open("r", encoding="utf-8-sig") as fh:
+        pts = sorted(
+            [
+                (float(row["diam"]), float(row["finer"]))
+                for row in csv.DictReader(fh)
+                if row.get("diam") and row.get("finer")
+            ]
+        )
+    if not pts:
+        return None
+    fines = next((fin for diam, fin in pts if diam >= 0.05), pts[0][1])
+    pass_2mm = next((fin for diam, fin in pts if diam >= 1.9), pts[-1][1])
+    if fines >= 50.0:
+        return PSD_CLASSES[0]
+    if pass_2mm >= 50.0:
+        return PSD_CLASSES[1]
+    return PSD_CLASSES[2]
+
+
+def _load_torch():
+    import torch
+    import torch.nn as nn
+    from torchvision import models, transforms
+
+    return torch, nn, models, transforms
+
+
+def _build_backbone(backbone: str, num_classes: int, pretrained: bool = True):
+    torch, nn, models, _ = _load_torch()
+    if backbone == "efficientnet_b0":
+        weights = models.EfficientNet_B0_Weights.DEFAULT if pretrained else None
+        try:
+            model = models.efficientnet_b0(weights=weights)
+        except Exception:
+            model = models.efficientnet_b0(weights=None)
+        in_features = model.classifier[1].in_features
+        model.classifier[1] = nn.Linear(in_features, num_classes)
+        return model
+
+    weights = models.ResNet18_Weights.DEFAULT if pretrained else None
+    try:
+        model = models.resnet18(weights=weights)
+    except Exception:
+        model = models.resnet18(weights=None)
+    in_features = model.fc.in_features
+    model.fc = nn.Linear(in_features, num_classes)
+    return model
+
+
+def _target_conv_layer(model, backbone: str):
+    if backbone == "efficientnet_b0":
+        return model.features[-1]
+    return model.layer4[-1]
+
+
+def _make_transform():
+    _, _, _, transforms = _load_torch()
+    return transforms.Compose(
+        [
+            transforms.Resize((224, 224)),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
+        ]
+    )
+
+
+def load_curated_psd_splits(
+    manifest_path: Path = MANIFEST_PATH,
+) -> dict[str, list[tuple[Path, int]]]:
+    """Load sample-grouped train/validation/test image paths and integer PSD labels."""
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    splits: dict[str, list[tuple[Path, int]]] = {"train": [], "validation": [], "test": []}
+    label_to_idx = {name: idx for idx, name in enumerate(PSD_CLASSES)}
+
+    for rec in data.get("records", []):
+        if not rec.get("valid") or not rec.get("psd_csv"):
+            continue
+        split_name = rec.get("split")
+        if split_name not in splits:
+            continue
+        img_path = PROJECT_ROOT / rec["filename"]
+        csv_path = PROJECT_ROOT / rec["psd_csv"]
+        cls_name = classify_psd_csv(csv_path)
+        if cls_name and img_path.is_file():
+            splits[split_name].append((img_path, label_to_idx[cls_name]))
+
+    return splits
+
+
+def train_cnn_soil_classifier(
+    manifest_path: Path = MANIFEST_PATH,
+    artifacts_dir: Path = CNN_ARTIFACTS_DIR,
+    backbone: str = "resnet18",
+    epochs: int = 8,
+    batch_size: int = 16,
+    learning_rate: float = 3e-4,
+    seed: int = 42,
+    pretrained: bool = True,
+) -> dict[str, Any]:
+    """Train and evaluate the PyTorch CNN soil PSD classifier on curated real imagery."""
+    torch, nn, _, _ = _load_torch()
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+    splits = load_curated_psd_splits(manifest_path=manifest_path)
+    if len(splits["train"]) < 10 or len(splits["test"]) < 3:
+        meta = {
+            "available": False,
+            "status": CNN_NOT_TRAINED_STATUS,
+            "model_version": None,
+            "reason": "Insufficient curated labelled soil images for CNN training.",
+        }
+        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        (artifacts_dir / CNN_METADATA_FILENAME).write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        return meta
+
+    transform = _make_transform()
+
+    class SoilImageDataset(torch.utils.data.Dataset):
+        def __init__(self, items: list[tuple[Path, int]], is_training: bool, base_seed: int):
+            self.items = items
+            self.is_training = is_training
+            self.base_seed = base_seed
+            self.epoch = 0
+
+        def __len__(self) -> int:
+            return len(self.items)
+
+        def __getitem__(self, idx: int):
+            path, label = self.items[idx]
+            with Image.open(path) as im:
+                corrected, _ = color_correct_soil_image(im.convert("RGB"))
+            if self.is_training:
+                corrected = augment_training_image(
+                    corrected,
+                    seed=self.base_seed + self.epoch * 1000 + idx,
+                    is_training=True,
+                )
+            return transform(corrected), label
+
+    train_ds = SoilImageDataset(splits["train"], is_training=True, base_seed=seed)
+    val_ds = SoilImageDataset(splits["validation"] or splits["test"], is_training=False, base_seed=seed)
+    test_ds = SoilImageDataset(splits["test"], is_training=False, base_seed=seed)
+
+    train_loader = torch.utils.data.DataLoader(train_ds, batch_size=batch_size, shuffle=True)
+    val_loader = torch.utils.data.DataLoader(val_ds, batch_size=batch_size, shuffle=False)
+    test_loader = torch.utils.data.DataLoader(test_ds, batch_size=batch_size, shuffle=False)
+
+    device = torch.device("cpu")
+    model = _build_backbone(backbone=backbone, num_classes=len(PSD_CLASSES), pretrained=pretrained).to(device)
+
+    # Class-weighted cross-entropy for balanced training across PSD groups
+    train_labels = [lbl for _, lbl in splits["train"]]
+    counts = np.bincount(train_labels, minlength=len(PSD_CLASSES)).astype(np.float32)
+    weights_arr = np.where(counts > 0, counts.sum() / (len(PSD_CLASSES) * np.maximum(counts, 1.0)), 1.0)
+    criterion = nn.CrossEntropyLoss(weight=torch.tensor(weights_arr, dtype=torch.float32, device=device))
+    optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=1e-4)
+
+    best_val_f1 = -1.0
+    best_state = None
+
+    for epoch in range(epochs):
+        train_ds.epoch = epoch
+        model.train()
+        for xb, yb in train_loader:
+            xb, yb = xb.to(device), yb.to(device)
+            optimizer.zero_grad()
+            logits = model(xb)
+            loss = criterion(logits, yb)
+            loss.backward()
+            optimizer.step()
+
+        # Validation evaluation (un-augmented)
+        model.eval()
+        val_preds, val_true = [], []
+        with torch.no_grad():
+            for xb, yb in val_loader:
+                out = model(xb.to(device))
+                val_preds.extend(out.argmax(dim=1).cpu().tolist())
+                val_true.extend(yb.tolist())
+        val_f1 = float(f1_score(val_true, val_preds, average="macro", zero_division=0))
+        if val_f1 >= best_val_f1:
+            best_val_f1 = val_f1
+            best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
+
+    if best_state is not None:
+        model.load_state_dict(best_state)
+
+    # Final held-out sample-grouped test evaluation
+    model.eval()
+    test_preds, test_true = [], []
+    with torch.no_grad():
+        for xb, yb in test_loader:
+            out = model(xb.to(device))
+            test_preds.extend(out.argmax(dim=1).cpu().tolist())
+            test_true.extend(yb.tolist())
+
+    majority_cls = int(np.bincount(train_labels, minlength=len(PSD_CLASSES)).argmax())
+    dummy_preds = [majority_cls] * len(test_true)
+
+    report = classification_report(
+        test_true,
+        test_preds,
+        labels=list(range(len(PSD_CLASSES))),
+        target_names=PSD_CLASSES,
+        output_dict=True,
+        zero_division=0,
+    )
+    cm = confusion_matrix(test_true, test_preds, labels=list(range(len(PSD_CLASSES))))
+
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "model_version": CNN_VERSION,
+            "backbone": backbone,
+            "classes": PSD_CLASSES,
+            "state_dict": model.state_dict(),
+        },
+        artifacts_dir / CHECKPOINT_FILENAME,
+    )
+
+    meta = {
+        "available": True,
+        "status": "TRAINED",
+        "model_version": CNN_VERSION,
+        "backbone": backbone,
+        "trained_at": datetime.now(timezone.utc).isoformat(),
+        "random_seed": seed,
+        "epochs": epochs,
+        "dataset_source": "Zenodo 14725633 (Close range soil images + PSD CSVs)",
+        "dataset_doi": "10.5281/zenodo.14725633",
+        "dataset_license": "CC-BY-4.0",
+        "classes": PSD_CLASSES,
+        "split_counts": {k: len(v) for k, v in splits.items()},
+        "best_validation_macro_f1": round(best_val_f1, 4),
+        "dummy_baseline": {
+            "macro_f1": round(float(f1_score(test_true, dummy_preds, average="macro", zero_division=0)), 4),
+            "balanced_accuracy": round(float(balanced_accuracy_score(test_true, dummy_preds)), 4),
+        },
+        "test_metrics": {
+            "macro_f1": round(float(f1_score(test_true, test_preds, average="macro", zero_division=0)), 4),
+            "balanced_accuracy": round(float(balanced_accuracy_score(test_true, test_preds)), 4),
+            "classification_report": report,
+            "confusion_matrix": {"labels": PSD_CLASSES, "matrix": cm.tolist()},
+        },
+    }
+    (artifacts_dir / CNN_METADATA_FILENAME).write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return meta
+
+
+def get_cnn_status(artifacts_dir: Path = CNN_ARTIFACTS_DIR) -> dict[str, Any]:
+    ckpt_path = artifacts_dir / CHECKPOINT_FILENAME
+    meta_path = artifacts_dir / CNN_METADATA_FILENAME
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    if not ckpt_path.is_file():
+        return {
+            "available": False,
+            "status": meta.get("status", CNN_NOT_TRAINED_STATUS),
+            "model_version": None,
+            "backbone": None,
+            "classes": PSD_CLASSES,
+            "reason": meta.get("reason", "CNN checkpoint has not been trained yet."),
+        }
+    return {
+        "available": True,
+        "status": meta.get("status", "TRAINED"),
+        "model_version": meta.get("model_version", CNN_VERSION),
+        "backbone": meta.get("backbone", "resnet18"),
+        "classes": meta.get("classes", PSD_CLASSES),
+        "trained_at": meta.get("trained_at"),
+        "dataset_source": meta.get("dataset_source"),
+        "test_metrics": meta.get("test_metrics"),
+    }
+
+
+def _load_checkpoint_model(artifacts_dir: Path = CNN_ARTIFACTS_DIR):
+    torch, _, _, _ = _load_torch()
+    ckpt = torch.load(artifacts_dir / CHECKPOINT_FILENAME, map_location="cpu", weights_only=True)
+    backbone = ckpt.get("backbone", "resnet18")
+    classes = ckpt.get("classes", PSD_CLASSES)
+    model = _build_backbone(backbone=backbone, num_classes=len(classes), pretrained=False)
+    model.load_state_dict(ckpt["state_dict"])
+    model.eval()
+    return model, backbone, classes, ckpt.get("model_version", CNN_VERSION)
+
+
+def predict_soil_cnn(
+    image_path: str | Path,
+    artifacts_dir: Path = CNN_ARTIFACTS_DIR,
+) -> dict[str, Any]:
+    """Run CNN inference on a soil image to classify physical particle-size grading."""
+    status = get_cnn_status(artifacts_dir=artifacts_dir)
+    if not status["available"]:
+        return {
+            "available": False,
+            "status": status["status"],
+            "model_version": None,
+            "prediction": None,
+            "probabilities": None,
+        }
+
+    torch, _, _, _ = _load_torch()
+    model, backbone, classes, version = _load_checkpoint_model(artifacts_dir=artifacts_dir)
+    transform = _make_transform()
+
+    with Image.open(image_path) as im:
+        corrected, _ = color_correct_soil_image(im.convert("RGB"))
+    tensor = transform(corrected).unsqueeze(0)
+
+    with torch.no_grad():
+        logits = model(tensor)
+        probs = torch.softmax(logits, dim=1)[0].cpu().numpy()
+
+    pred_idx = int(np.argmax(probs))
+    return {
+        "available": True,
+        "status": "TRAINED",
+        "model_version": version,
+        "backbone": backbone,
+        "prediction": classes[pred_idx],
+        "confidence": round(float(probs[pred_idx]), 4),
+        "probabilities": {cls: round(float(p), 4) for cls, p in zip(classes, probs)},
+    }
+
+
+def generate_gradcam_overlay(
+    image_path: str | Path,
+    artifacts_dir: Path = CNN_ARTIFACTS_DIR,
+) -> dict[str, Any]:
+    """Generate a genuine PyTorch Grad-CAM heatmap PNG overlay for the predicted soil class."""
+    status = get_cnn_status(artifacts_dir=artifacts_dir)
+    if not status["available"]:
+        return {
+            "available": False,
+            "method": "unavailable",
+            "png_bytes": None,
+            "predicted_class": None,
+        }
+
+    torch, _, _, _ = _load_torch()
+    model, backbone, classes, version = _load_checkpoint_model(artifacts_dir=artifacts_dir)
+    target_layer = _target_conv_layer(model, backbone)
+
+    activations: list[Any] = []
+    gradients: list[Any] = []
+
+    def fwd_hook(_module, _inp, output):
+        activations.append(output.detach())
+
+    def bwd_hook(_module, _grad_in, grad_out):
+        gradients.append(grad_out[0].detach())
+
+    h_fwd = target_layer.register_forward_hook(fwd_hook)
+    h_bwd = target_layer.register_full_backward_hook(bwd_hook)
+
+    try:
+        with Image.open(image_path) as im:
+            corrected, _ = color_correct_soil_image(im.convert("RGB"))
+        transform = _make_transform()
+        tensor = transform(corrected).unsqueeze(0).requires_grad_(True)
+
+        logits = model(tensor)
+        probs = torch.softmax(logits, dim=1)[0]
+        pred_idx = int(torch.argmax(probs).item())
+
+        model.zero_grad()
+        logits[0, pred_idx].backward()
+
+        act = activations[0][0]  # (C, H, W)
+        grad = gradients[0][0]   # (C, H, W)
+        weights = grad.mean(dim=(1, 2))  # Global average pool gradients -> (C,)
+
+        cam = torch.zeros(act.shape[1:], dtype=torch.float32)
+        for i, w in enumerate(weights):
+            cam += w * act[i]
+        cam = torch.relu(cam).cpu().numpy()
+        if cam.max() > 0:
+            cam = cam / cam.max()
+
+        cam_resized = cv2.resize(cam, (224, 224), interpolation=cv2.INTER_CUBIC)
+        heat_u8 = np.clip(cam_resized * 255.0, 0, 255).astype(np.uint8)
+        colormap = cv2.applyColorMap(heat_u8, cv2.COLORMAP_JET)
+
+        base_bgr = cv2.cvtColor(np.array(corrected.resize((224, 224))), cv2.COLOR_RGB2BGR)
+        overlay = cv2.addWeighted(base_bgr, 0.58, colormap, 0.42, 0)
+        overlay_rgb = cv2.cvtColor(overlay, cv2.COLOR_BGR2RGB)
+
+        buf = io.BytesIO()
+        Image.fromarray(overlay_rgb).save(buf, format="PNG")
+        return {
+            "available": True,
+            "method": "pytorch_grad_cam",
+            "model_version": version,
+            "backbone": backbone,
+            "predicted_class": classes[pred_idx],
+            "confidence": round(float(probs[pred_idx].item()), 4),
+            "png_bytes": buf.getvalue(),
+        }
+    finally:
+        h_fwd.remove()
+        h_bwd.remove()

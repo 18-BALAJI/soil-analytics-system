@@ -32,17 +32,24 @@ import {
 } from "recharts";
 import DashboardLayout from "../components/DashboardLayout";
 import {
+  MlModelStatus,
   SoilImage,
   SoilRecord,
   SoilSummary,
+  SoilTrendReport,
+  mlApi,
   soilImagesApi,
   soilRecordsApi,
 } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 
 export default function DashboardPage() {
+  const { t } = useI18n();
   const [records, setRecords] = useState<SoilRecord[]>([]);
   const [images, setImages] = useState<SoilImage[]>([]);
   const [summary, setSummary] = useState<SoilSummary | null>(null);
+  const [mlStatus, setMlStatus] = useState<MlModelStatus | null>(null);
+  const [trends, setTrends] = useState<SoilTrendReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -52,6 +59,8 @@ export default function DashboardPage() {
         soilRecordsApi.list(),
         soilImagesApi.list(),
         soilRecordsApi.summary(),
+        mlApi.status().catch(() => null),
+        soilRecordsApi.trends().catch(() => null),
       ]),
     [],
   );
@@ -60,10 +69,12 @@ export default function DashboardPage() {
     setLoading(true);
     setError("");
     try {
-      const [nextRecords, nextImages, nextSummary] = await fetchDashboard();
+      const [nextRecords, nextImages, nextSummary, nextMlStatus, nextTrends] = await fetchDashboard();
       setRecords(nextRecords);
       setImages(nextImages);
       setSummary(nextSummary);
+      setMlStatus(nextMlStatus);
+      setTrends(nextTrends);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Unable to load dashboard data.",
@@ -76,11 +87,13 @@ export default function DashboardPage() {
   useEffect(() => {
     let active = true;
     fetchDashboard()
-      .then(([nextRecords, nextImages, nextSummary]) => {
+      .then(([nextRecords, nextImages, nextSummary, nextMlStatus, nextTrends]) => {
         if (!active) return;
         setRecords(nextRecords);
         setImages(nextImages);
         setSummary(nextSummary);
+        setMlStatus(nextMlStatus);
+        setTrends(nextTrends);
       })
       .catch((cause: unknown) => {
         if (active)
@@ -162,14 +175,30 @@ export default function DashboardPage() {
       {/* Top Banner / Actions Bar */}
       <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-            <Sparkles size={12} /> AI Soil Intelligence Engine Active
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+              <Sparkles size={12} /> Rule-Based Advisory Active
+            </span>
+            {mlStatus && (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
+                  mlStatus.available
+                    ? "bg-indigo-100 text-indigo-800"
+                    : "bg-amber-100 text-amber-800"
+                }`}
+              >
+                ML NPK Model:{" "}
+                {mlStatus.available
+                  ? `v${mlStatus.model_version}`
+                  : mlStatus.status}
+              </span>
+            )}
+          </div>
           <h2 className="mt-2 text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
-            Soil Health Command Center
+            {t("dash_heading")}
           </h2>
           <p className="mt-1 text-sm text-slate-500">
-            Real-time telemetry and agronomical diagnostic benchmarks across surveyed fields.
+            {t("dash_sub")}
           </p>
         </div>
 
@@ -504,6 +533,77 @@ export default function DashboardPage() {
           )}
         </section>
       </div>
+
+      {/* Long-Term Soil Degradation Trend Predictor Card */}
+      {trends && (
+        <section className="mt-8 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                <TrendingUp size={18} className="text-emerald-600" />
+                {t("degradation_title")}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">{t("degradation_sub")}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700">
+                Samples: {trends.sample_count}
+              </span>
+              <span
+                className={`rounded-full px-3 py-1 text-xs font-bold ${
+                  (trends.degradation_risk_index ?? 0) >= 60
+                    ? "bg-rose-100 text-rose-800"
+                    : (trends.degradation_risk_index ?? 0) >= 30
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-emerald-100 text-emerald-800"
+                }`}
+              >
+                Risk Index: {trends.degradation_risk_index ?? "—"} / 100 · {trends.risk_level}
+              </span>
+            </div>
+          </div>
+
+          {trends.sample_count > 0 && (
+            <div className="mt-4 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              {(["nitrogen", "phosphorus", "potassium", "ph", "organic_matter", "moisture"] as const).map((metric) => {
+                const item = trends.trends[metric];
+                if (!item) return null;
+                return (
+                  <div key={metric} className="rounded-xl border border-slate-200/70 bg-slate-50/70 p-3">
+                    <span className="text-[11px] font-bold uppercase text-slate-400 block">
+                      {metric.replace("_", " ")}
+                    </span>
+                    <span className="text-base font-extrabold text-slate-900 mt-0.5 block">
+                      {item.latest}
+                    </span>
+                    <span className="text-[11px] text-slate-500 block mt-1">
+                      Next est: <strong className="text-slate-800">{item.projected_next}</strong>
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold uppercase mt-0.5 inline-block ${
+                        item.direction === "declining"
+                          ? "text-amber-700"
+                          : item.direction === "increasing"
+                          ? "text-emerald-700"
+                          : "text-slate-500"
+                      }`}
+                    >
+                      {item.direction} ({item.slope_per_sample >= 0 ? "+" : ""}{item.slope_per_sample}/test)
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {trends.recommendations.length > 0 && (
+            <div className="mt-4 rounded-xl bg-emerald-50/60 border border-emerald-100 p-3 text-xs text-emerald-950">
+              <strong className="font-bold">Trend Guidance: </strong>
+              {trends.recommendations.join(" ")}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Recent Field Assessments Table */}
       <section className="mt-8 rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden">

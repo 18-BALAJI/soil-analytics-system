@@ -1,0 +1,44 @@
+name: SoilSense AI CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+      - name: Run unit & API tests (non-DB)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/soil_ai_db
+        run: pytest backend/tests/test_advisory.py backend/tests/test_image_processing.py backend/tests/test_soil_record_schema.py backend/tests/test_storage_paths.py backend/tests/test_ml_pipeline.py backend/tests/test_phase_ab_features.py -v
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install & verify Next.js PWA
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run lint
+          npm run build

@@ -12,9 +12,11 @@ import {
   ShieldCheck,
   Sliders,
   Terminal,
+  UserRound,
 } from "lucide-react";
 import DashboardLayout from "../components/DashboardLayout";
-import { API_URL, getHealth } from "../lib/api";
+import { API_URL, AuthUser, MlModelStatus, authApi, getHealth, mlApi } from "../lib/api";
+import Link from "next/link";
 
 export default function SettingsPage() {
   const [health, setHealth] = useState<{
@@ -24,16 +26,22 @@ export default function SettingsPage() {
     version?: string;
     migration_head?: string | null;
   } | null>(null);
+  const [mlStatus, setMlStatus] = useState<MlModelStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [lastCheck, setLastCheck] = useState<string>("");
+  const [account, setAccount] = useState<AuthUser | null>(null);
 
   async function checkSystemHealth() {
     setLoading(true);
     setError("");
     try {
-      const data = await getHealth();
+      const [data, ml] = await Promise.all([
+        getHealth(),
+        mlApi.status().catch(() => null),
+      ]);
       setHealth(data);
+      setMlStatus(ml);
       setLastCheck(new Date().toLocaleTimeString("en-IN"));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Backend is unreachable.");
@@ -45,10 +53,11 @@ export default function SettingsPage() {
 
   useEffect(() => {
     let active = true;
-    getHealth()
-      .then((data) => {
+    Promise.all([getHealth(), mlApi.status().catch(() => null)])
+      .then(([data, ml]) => {
         if (active) {
           setHealth(data);
+          setMlStatus(ml);
           setLastCheck(new Date().toLocaleTimeString("en-IN"));
         }
       })
@@ -64,6 +73,12 @@ export default function SettingsPage() {
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    authApi.me().then((data) => { if (active) setAccount(data); }).catch(() => undefined);
+    return () => { active = false; };
   }, []);
 
   return (
@@ -92,6 +107,22 @@ export default function SettingsPage() {
           <span>Ping Services</span>
         </button>
       </div>
+
+      <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-50 text-emerald-900"><UserRound size={19} /></span>
+            <div><h3 className="text-sm font-semibold text-slate-900">Account and security</h3><p className="mt-1 text-xs text-slate-500">Signed-in identity, verification status, and access role.</p></div>
+          </div>
+          <Link href="/forgot-password" className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Reset password</Link>
+        </div>
+        {account ? <dl className="mt-5 grid gap-4 border-t border-slate-100 pt-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+          <div><dt className="text-slate-500">Name</dt><dd className="mt-1 font-medium text-slate-900">{account.full_name}</dd></div>
+          <div><dt className="text-slate-500">Verified email</dt><dd className="mt-1 font-medium text-slate-900">{account.email ? `${account.email} · ${account.is_email_verified ? "Verified" : "Not verified"}` : "Not provided"}</dd></div>
+          <div><dt className="text-slate-500">Verified mobile</dt><dd className="mt-1 font-medium text-slate-900">{account.phone_number ? `${account.phone_number} · ${account.is_phone_verified ? "Verified" : "Not verified"}` : "Not provided"}</dd></div>
+          <div><dt className="text-slate-500">Role</dt><dd className="mt-1 font-medium text-slate-900">{account.roles.join(", ")}</dd></div>
+        </dl> : <p className="mt-4 border-t border-slate-100 pt-4 text-xs text-slate-500">Loading verified account details…</p>}
+      </section>
 
       {/* Grid of Diagnostic Panels */}
       <div className="grid gap-6 md:grid-cols-2">
@@ -266,6 +297,34 @@ export default function SettingsPage() {
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
               <dt className="font-medium text-slate-500">Soil Health Index (SHI)</dt>
               <dd className="font-semibold text-slate-800">0 – 100 Multi-Parameter Model</dd>
+            </div>
+            <div className="flex justify-between items-center py-2 border-b border-slate-100">
+              <dt className="font-medium text-slate-500">NPK ML Classifier</dt>
+              <dd className={`font-semibold ${mlStatus?.available ? "text-emerald-700" : "text-amber-700"}`}>
+                {mlStatus ? mlStatus.status : "Checking..."}
+              </dd>
+            </div>
+            <div className="flex justify-between items-center py-2 border-b border-slate-100">
+              <dt className="font-medium text-slate-500">ML Model Version</dt>
+              <dd className="font-mono font-bold text-slate-800">
+                {mlStatus?.model_version || "Not trained"}
+              </dd>
+            </div>
+            <div className="flex justify-between items-center py-2 border-b border-slate-100">
+              <dt className="font-medium text-slate-500">CNN Vision Classifier</dt>
+              <dd className={`font-semibold ${mlStatus?.cnn_soil_classifier?.available ? "text-emerald-700" : "text-amber-700"}`}>
+                {mlStatus?.cnn_soil_classifier
+                  ? mlStatus.cnn_soil_classifier.available
+                    ? `Trained (${mlStatus.cnn_soil_classifier.backbone || "resnet18"} v${mlStatus.cnn_soil_classifier.model_version})`
+                    : mlStatus.cnn_soil_classifier.status
+                  : "Checking..."}
+              </dd>
+            </div>
+            <div className="flex justify-between items-center py-2 border-b border-slate-100">
+              <dt className="font-medium text-slate-500">Storage Backend Adapter</dt>
+              <dd className="font-mono font-bold text-slate-800 uppercase">
+                {mlStatus?.storage?.backend || "local"}
+              </dd>
             </div>
             <div className="flex justify-between items-center py-2">
               <dt className="font-medium text-slate-500">Crop Suitability Database</dt>

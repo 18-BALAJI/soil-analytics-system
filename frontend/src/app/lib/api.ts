@@ -1,5 +1,6 @@
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8010";
+const API_REQUEST_BASE = typeof window === "undefined" ? API_URL : "";
 
 export interface SoilRecord {
   id: number;
@@ -24,7 +25,72 @@ export interface SoilImage {
   width: number | null;
   height: number | null;
   processing_status: string | null;
+  segmentation_status?: string | null;
+  has_corrected?: boolean;
+  has_segmented?: boolean;
+  has_mask?: boolean;
   uploaded_at: string;
+}
+
+export interface CnnSoilStatus {
+  available: boolean;
+  status: string;
+  model_version: string | null;
+  backbone?: string;
+  classes: string[];
+  reason?: string | null;
+  metrics?: Record<string, unknown> | null;
+}
+
+export interface StorageBackendStatus {
+  backend: string;
+  available: boolean;
+  root?: string;
+  cloud_bucket?: string | null;
+}
+
+export interface CnnPredictionResult {
+  image_id: number;
+  soil_id: number | null;
+  original_filename: string | null;
+  available: boolean;
+  status: string;
+  model_version: string | null;
+  backbone?: string;
+  prediction?: string;
+  confidence?: number;
+  probabilities?: Record<string, number>;
+}
+
+export interface MlModelStatus {
+  available: boolean;
+  status: string;
+  model_version: string | null;
+  algorithm: string;
+  targets: string[];
+  classes: string[];
+  reason?: string | null;
+  trained_at?: string | null;
+  dataset_source?: string | null;
+  cnn_soil_classifier?: CnnSoilStatus;
+  storage?: StorageBackendStatus;
+}
+
+export interface MlNutrientPrediction {
+  classification: "Deficient" | "Sufficient" | "Excessive";
+  probabilities: Record<string, number> | null;
+}
+
+export interface MlPredictionResponse {
+  available: boolean;
+  status: string;
+  model_version: string | null;
+  predictions: {
+    nitrogen_status: MlNutrientPrediction;
+    phosphorus_status: MlNutrientPrediction;
+    potassium_status: MlNutrientPrediction;
+  } | null;
+  message: string;
 }
 
 export interface SoilSummary {
@@ -111,20 +177,30 @@ export interface VisualAnalysisResult {
 
 export function soilImageFileUrl(
   imageId: number,
-  variant: "original" | "processed" = "original",
+  variant: "original" | "processed" | "corrected" | "segmented" | "mask" = "original",
 ) {
-  return `${API_URL}/api/soil-images/${imageId}/file?variant=${variant}`;
+  return `/api/soil-images/${imageId}/file?variant=${variant}`;
+}
+
+function csrfToken(): string | undefined {
+  if (typeof document === "undefined") return undefined;
+  const entry = document.cookie.split(";").map((value) => value.trim()).find((value) => value.startsWith("soil_csrf="));
+  return entry ? decodeURIComponent(entry.slice("soil_csrf=".length)) : undefined;
+}
+
+async function fetchApi(path: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  const token = csrfToken();
+  if (token) headers.set("X-CSRF-Token", token);
+  return fetch(`${API_REQUEST_BASE}${path}`, { ...init, headers, credentials: "include" });
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  const timeoutId = setTimeout(() => controller.abort(), 25000);
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, {
-      ...init,
-      signal: controller.signal,
-    });
+    response = await fetchApi(path, { ...init, signal: controller.signal });
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       throw new Error("The request timed out. Please verify that the backend server is running.");
@@ -132,6 +208,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw error;
   } finally {
     clearTimeout(timeoutId);
+  }
+  if (response.status === 401 && path !== "/api/auth/refresh" && (path === "/api/auth/me" || !path.startsWith("/api/auth/"))) {
+    const refreshed = await fetchApi("/api/auth/refresh", { method: "POST" }).catch(() => null);
+    if (refreshed?.ok) return request<T>(path, init);
   }
   if (!response.ok) {
     let detail = "Request failed.";
@@ -177,7 +257,12 @@ export const soilRecordsApi = {
     }),
   remove: (id: number) =>
     request<void>(`/api/soil-records/${id}`, { method: "DELETE" }),
-  exportCsvUrl: () => `${API_URL}/api/soil-records/export/csv`,
+  exportCsvUrl: () => "/api/soil-records/export/csv",
+  reportPdfUrl: (id: number) => `/api/soil-records/${id}/report.pdf`,
+  trends: (farmField?: string) =>
+    request<SoilTrendReport>(
+      `/api/soil-records/trends${farmField ? `?farm_field=${encodeURIComponent(farmField)}` : ""}`,
+    ),
 };
 
 export const soilImagesApi = {
@@ -186,6 +271,12 @@ export const soilImagesApi = {
     request<SoilImage>(`/api/soil-images/${imageId}`),
   visualAnalysis: (imageId: number) =>
     request<VisualAnalysisResult>(`/api/soil-images/${imageId}/visual-analysis`),
+  explainHeatmapUrl: (imageId: number) =>
+    `/api/soil-images/${imageId}/explain-heatmap`,
+  cnnPredict: (imageId: number) =>
+    request<CnnPredictionResult>(`/api/soil-images/${imageId}/cnn-predict`),
+  gradcamUrl: (imageId: number) =>
+    `/api/soil-images/${imageId}/gradcam`,
   remove: (imageId: number) =>
     request<void>(`/api/soil-images/${imageId}`, { method: "DELETE" }),
   upload: (file: File, soilId: number, onProgress?: (progress: number) => void) =>
@@ -193,7 +284,9 @@ export const soilImagesApi = {
       const xhr = new XMLHttpRequest();
       const form = new FormData();
       form.append("file", file);
-      xhr.open("POST", `${API_URL}/api/soil-images/upload?soil_id=${soilId}`);
+      xhr.open("POST", `/api/soil-images/upload?soil_id=${soilId}`);
+      const token = csrfToken();
+      if (token) xhr.setRequestHeader("X-CSRF-Token", token);
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable && onProgress) {
           onProgress(Math.round((event.loaded / event.total) * 100));
@@ -222,5 +315,137 @@ export async function getHealth() {
     storage?: string;
     version?: string;
     migration_head?: string | null;
-  }>("/health");
+  }>("/api/health");
 }
+
+export interface AuthUser {
+  id: number;
+  full_name: string;
+  email: string | null;
+  phone_number: string | null;
+  roles: string[];
+  is_email_verified: boolean;
+  is_phone_verified: boolean;
+}
+
+export interface ManagedUser extends AuthUser {
+  is_active: boolean;
+  created_at: string;
+}
+
+export const authApi = {
+  register: (payload: { full_name: string; email?: string; phone_number?: string; password: string; terms_accepted: boolean }) =>
+    request<{ message: string }>("/api/auth/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+  login: (identifier: string, password: string, remember_me: boolean) =>
+    request<{ message: string }>("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier, password, remember_me }) }),
+  sendOtp: (identifier: string, purpose: "register" | "login" | "password_reset") =>
+    request<{ message: string }>("/api/auth/send-otp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier, purpose }) }),
+  verifyOtp: (identifier: string, code: string, purpose: "register" | "login") =>
+    request<{ user: AuthUser; message: string }>("/api/auth/verify-otp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier, code, purpose }) }),
+  forgotPassword: (identifier: string) =>
+    request<{ message: string }>("/api/auth/forgot-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier }) }),
+  resetPassword: (identifier: string, code: string, new_password: string) =>
+    request<{ message: string }>("/api/auth/reset-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier, code, new_password }) }),
+  me: () => request<AuthUser>("/api/auth/me"),
+  logout: () => request<{ message: string }>("/api/auth/logout", { method: "POST" }),
+};
+
+export interface SoilTrendMetric {
+  latest: number;
+  slope_per_sample: number;
+  projected_next: number;
+  direction: "increasing" | "declining" | "stable";
+}
+
+export interface SoilTrendReport {
+  farm_field: string | null;
+  sample_count: number;
+  degradation_risk_index: number | null;
+  risk_level: string;
+  trends: Record<string, SoilTrendMetric>;
+  series: Array<{
+    id: number;
+    sample_code: string;
+    farm_field: string | null;
+    created_at: string | null;
+    nitrogen: number;
+    phosphorus: number;
+    potassium: number;
+    ph: number;
+    organic_matter: number;
+    moisture: number;
+  }>;
+  recommendations: string[];
+}
+
+export interface SpeakResponse {
+  provider: "sarvam_ai" | "browser_tts_fallback";
+  sarvam_configured: boolean;
+  language: string;
+  language_code: string;
+  text: string;
+  audio_base64: string | null;
+  mime_type: string | null;
+  fallback_reason?: string;
+}
+
+export const advisoryApi = {
+  speak: (payload: {
+    nitrogen: number;
+    phosphorus: number;
+    potassium: number;
+    ph: number;
+    organic_matter: number;
+    moisture: number;
+    language: "en" | "hi" | "kn";
+  }) =>
+    request<SpeakResponse>("/api/advisory/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+};
+
+export const adminApi = {
+  users: () => request<{ users: ManagedUser[] }>("/api/admin/users"),
+  setRole: (id: number, role: "ADMIN" | "AGRONOMIST" | "FARMER") =>
+    request<AuthUser>(`/api/admin/users/${id}/role`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role }) }),
+  setActive: (id: number, is_active: boolean) =>
+    request<{ id: number; is_active: boolean }>(`/api/admin/users/${id}/active`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is_active }) }),
+};
+
+export interface FullAssessmentResult {
+  record: SoilRecord;
+  images: SoilImage[];
+  fusion_mode: string;
+  cnn_soil_classification?: {
+    available: boolean;
+    status: string;
+    model_version?: string | null;
+    backbone?: string;
+    prediction?: string;
+    confidence?: number;
+  } | null;
+  cross_modal_notes?: string[];
+}
+
+export const assessmentsApi = {
+  get: (recordId: number) => request<FullAssessmentResult>(`/api/assessments/${recordId}`),
+};
+
+export const mlApi = {
+  status: () => request<MlModelStatus>("/api/ml/status"),
+  predictNutrientDeficiency: (payload: {
+    nitrogen: number;
+    phosphorus: number;
+    potassium: number;
+    ph: number;
+    organic_matter: number;
+    moisture: number;
+  }) =>
+    request<MlPredictionResponse>("/api/ml/nutrient-deficiency/predict", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+};

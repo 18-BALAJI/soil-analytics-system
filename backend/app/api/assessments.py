@@ -1,0 +1,242 @@
+"""Combined Soil Assessment API.
+
+Orchestrates soil record persistence, optional image preprocessing/segmentation,
+OpenCV visual analysis, rule-based advisory, and ML NPK status inference without
+mixing rule-based scores with ML probabilities.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from pydantic import ValidationError
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from backend.app.api.soil_images import (
+    CORRECTED_DIR,
+    MASKS_DIR,
+    PROCESSED_DIR,
+    SEGMENTED_DIR,
+    UPLOAD_DIR,
+    to_response as image_to_response,
+)
+from backend.app.core.config import settings
+from backend.app.core.database import SessionLocal
+from backend.app.models import SoilImage, SoilRecord
+from backend.app.schemas.soil_record import SoilRecordCreate, SoilRecordResponse
+from backend.app.services.image_processing import (
+    analyze_soil_visuals,
+    preprocess_soil_image,
+    validate_soil_image,
+)
+from backend.app.services.ml import run_multimodal_fusion
+from backend.app.services.soil_advisory import evaluate_soil_health
+from backend.app.services.storage import (
+    mirror_to_cloud_if_configured,
+    path_to_storage_key,
+    resolve_storage_path,
+)
+from backend.app.core.auth_dependencies import CurrentUser, get_current_user
+
+router = APIRouter(prefix="/api/assessments", tags=["Combined Soil Assessments"], dependencies=[Depends(get_current_user)])
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+@router.post("/full", status_code=status.HTTP_201_CREATED)
+async def create_full_soil_assessment(
+    user: CurrentUser,
+    sample_code: str = Form(...),
+    farm_field: str | None = Form(default=None),
+    nitrogen: float = Form(...),
+    phosphorus: float = Form(...),
+    potassium: float = Form(...),
+    ph: float = Form(...),
+    organic_matter: float = Form(...),
+    moisture: float = Form(...),
+    file: UploadFile | None = File(default=None),
+    db: Session = Depends(get_db),
+):
+    """Create a soil record, optionally process an attached soil image, and return separated rule-based & ML results."""
+    try:
+        validated_record = SoilRecordCreate(
+            sample_code=sample_code,
+            farm_field=farm_field.strip() if farm_field and farm_field.strip() else None,
+            nitrogen=nitrogen,
+            phosphorus=phosphorus,
+            potassium=potassium,
+            ph=ph,
+            organic_matter=organic_matter,
+            moisture=moisture,
+        )
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors()) from exc
+
+    existing = (
+        db.query(SoilRecord)
+        .filter(func.upper(func.trim(SoilRecord.sample_code)) == validated_record.sample_code)
+        .first()
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail="Sample code already exists")
+
+    # Pre-validate image payload BEFORE mutating DB so invalid images leave no orphaned records
+    validated_image = None
+    image_format = None
+    image_bytes = None
+    if file is not None and file.filename:
+        if file.content_type not in {"image/jpeg", "image/png", "application/octet-stream"}:
+            raise HTTPException(status_code=415, detail="Only JPEG and PNG images are supported.")
+        image_bytes = await file.read()
+        max_size = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+        try:
+            validated_image, image_format = validate_soil_image(image_bytes, max_size)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    new_record = SoilRecord(**validated_record.model_dump(), owner_id=user.id)
+    created_paths: list[Path] = []
+    stored_image: SoilImage | None = None
+    visual_analysis = None
+
+    try:
+        db.add(new_record)
+        db.flush()  # Obtain new_record.id before committing
+
+        if validated_image is not None and image_bytes is not None and image_format is not None:
+            for directory in (UPLOAD_DIR, PROCESSED_DIR, CORRECTED_DIR, SEGMENTED_DIR, MASKS_DIR):
+                directory.mkdir(parents=True, exist_ok=True)
+
+            stem = uuid4().hex
+            unique_name = f"{stem}{'.jpg' if image_format == 'JPEG' else '.png'}"
+            original_path = UPLOAD_DIR / unique_name
+            processed_path = PROCESSED_DIR / f"processed_{stem}.png"
+            corrected_path = CORRECTED_DIR / f"corrected_{stem}.png"
+            segmented_path = SEGMENTED_DIR / f"segmented_{stem}.png"
+            mask_path = MASKS_DIR / f"mask_{stem}.png"
+            created_paths = [
+                original_path,
+                processed_path,
+                corrected_path,
+                segmented_path,
+                mask_path,
+            ]
+
+            original_path.write_bytes(image_bytes)
+            prep_result = preprocess_soil_image(
+                validated_image,
+                processed_path,
+                corrected_path=corrected_path,
+                segmented_path=segmented_path,
+                mask_path=mask_path,
+            )
+
+            stored_image = SoilImage(
+                soil_id=new_record.id,
+                owner_id=user.id,
+                original_filename=Path(file.filename or "upload").name,
+                image_name=unique_name,
+                image_path=path_to_storage_key(original_path),
+                processed_image_path=path_to_storage_key(processed_path),
+                width=validated_image.width,
+                height=validated_image.height,
+                processing_status=prep_result["processing_status"],
+            )
+            db.add(stored_image)
+            visual_analysis = analyze_soil_visuals(original_path)
+
+        db.commit()
+        db.refresh(new_record)
+        if stored_image is not None:
+            db.refresh(stored_image)
+            mirror_to_cloud_if_configured(original_path, stored_image.image_path)
+            mirror_to_cloud_if_configured(processed_path, stored_image.processed_image_path)
+    except HTTPException:
+        db.rollback()
+        for path in created_paths:
+            path.unlink(missing_ok=True)
+        raise
+    except Exception as exc:
+        db.rollback()
+        for path in created_paths:
+            path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to save full soil assessment.",
+        ) from exc
+
+    features = {
+        "nitrogen": new_record.nitrogen,
+        "phosphorus": new_record.phosphorus,
+        "potassium": new_record.potassium,
+        "ph": new_record.ph,
+        "organic_matter": new_record.organic_matter,
+        "moisture": new_record.moisture,
+    }
+    image_file_for_fusion = resolve_storage_path(stored_image.image_path) if stored_image is not None else None
+    fusion = run_multimodal_fusion(features, image_path=image_file_for_fusion)
+
+    return {
+        "record": SoilRecordResponse.model_validate(new_record).model_dump(),
+        "image": image_to_response(stored_image) if stored_image is not None else None,
+        "visual_analysis": visual_analysis if visual_analysis is not None else fusion["visual_analysis"],
+        "rule_based_advisory": fusion["rule_based_advisory"],
+        "ml_npk_prediction": fusion["ml_npk_prediction"],
+        "cnn_soil_classification": fusion["cnn_soil_classification"],
+        "cross_modal_notes": fusion["cross_modal_notes"],
+        "fusion_mode": fusion["fusion_mode"],
+    }
+
+
+@router.get("/{record_id}")
+def get_full_soil_assessment(record_id: int, user: CurrentUser, db: Session = Depends(get_db)):
+    """Retrieve a saved soil record with linked images, CV analysis, rule-based advisory, and ML status/prediction."""
+    record = db.get(SoilRecord, record_id)
+    roles = {role.name for role in user.roles}
+    if not record or (not roles.intersection({"ADMIN", "AGRONOMIST"}) and record.owner_id != user.id):
+        raise HTTPException(status_code=404, detail="Soil record not found")
+
+    images = (
+        db.query(SoilImage)
+        .filter(SoilImage.soil_id == record_id)
+        .order_by(SoilImage.uploaded_at.desc(), SoilImage.image_id.desc())
+        .all()
+    )
+
+    latest_path = None
+    if images:
+        candidate = resolve_storage_path(images[0].image_path)
+        if not candidate or not candidate.is_file():
+            candidate = resolve_storage_path(images[0].processed_image_path)
+        if candidate and candidate.is_file():
+            latest_path = candidate
+
+    features = {
+        "nitrogen": record.nitrogen,
+        "phosphorus": record.phosphorus,
+        "potassium": record.potassium,
+        "ph": record.ph,
+        "organic_matter": record.organic_matter,
+        "moisture": record.moisture,
+    }
+    fusion = run_multimodal_fusion(features, image_path=latest_path)
+
+    return {
+        "record": SoilRecordResponse.model_validate(record).model_dump(),
+        "images": [image_to_response(img) for img in images],
+        "visual_analysis": fusion["visual_analysis"],
+        "rule_based_advisory": fusion["rule_based_advisory"],
+        "ml_npk_prediction": fusion["ml_npk_prediction"],
+        "cnn_soil_classification": fusion["cnn_soil_classification"],
+        "cross_modal_notes": fusion["cross_modal_notes"],
+        "fusion_mode": fusion["fusion_mode"],
+    }

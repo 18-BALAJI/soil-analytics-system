@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import DashboardLayout from "../components/DashboardLayout";
 import {
+  CnnPredictionResult,
   SoilImage,
   VisualAnalysisResult,
   soilImageFileUrl,
@@ -74,7 +75,7 @@ function SoilImageCard({
 
         {/* Status Badge */}
         <span className="absolute left-3 top-3 rounded-full bg-slate-900/80 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
-          #{image.image_id} · {variant === "processed" ? "224x224 CNN" : "Original"}
+          #{image.image_id} · {image.segmentation_status === "grabcut_segmented" ? "Segmented" : image.segmentation_status === "fallback_corrected" ? "Fallback" : "224x224"}
         </span>
 
         {/* Delete button */}
@@ -140,8 +141,9 @@ export default function ImagesPage() {
   const [search, setSearch] = useState("");
   const [inspectingImage, setInspectingImage] = useState<SoilImage | null>(null);
   const [visualAnalysis, setVisualAnalysis] = useState<VisualAnalysisResult | null>(null);
+  const [cnnPrediction, setCnnPrediction] = useState<CnnPredictionResult | null>(null);
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
-  const [inspectVariant, setInspectVariant] = useState<"side-by-side" | "original" | "processed">("side-by-side");
+  const [inspectVariant, setInspectVariant] = useState<"compare-all" | "original" | "corrected" | "segmented" | "heatmap" | "gradcam">("compare-all");
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -185,12 +187,18 @@ export default function ImagesPage() {
     setInspectingImage(image);
     setLoadingAnalysis(true);
     setVisualAnalysis(null);
+    setCnnPrediction(null);
     try {
-      const data = await soilImagesApi.visualAnalysis(image.image_id);
+      const [data, cnn] = await Promise.all([
+        soilImagesApi.visualAnalysis(image.image_id),
+        soilImagesApi.cnnPredict(image.image_id).catch(() => null),
+      ]);
       setVisualAnalysis(data);
+      setCnnPrediction(cnn);
     } catch {
       // Image analysis failed or file missing
       setVisualAnalysis(null);
+      setCnnPrediction(null);
     } finally {
       setLoadingAnalysis(false);
     }
@@ -359,9 +367,9 @@ export default function ImagesPage() {
 
             <div className="p-6 space-y-6">
               {/* Display Mode Switcher */}
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 text-xs font-bold">
-                  {(["side-by-side", "original", "processed"] as const).map((mode) => (
+                  {(["compare-all", "original", "corrected", "segmented", "heatmap", "gradcam"] as const).map((mode) => (
                     <button
                       key={mode}
                       type="button"
@@ -372,27 +380,36 @@ export default function ImagesPage() {
                           : "text-slate-500 hover:text-slate-900"
                       }`}
                     >
-                      {mode.replace("-", " ")}
+                      {mode === "heatmap"
+                        ? "Saliency Map"
+                        : mode === "gradcam"
+                        ? "CNN Grad-CAM"
+                        : mode.replace("-", " ")}
                     </button>
                   ))}
                 </div>
 
-                <a
-                  href={soilImageFileUrl(inspectingImage.image_id, "original")}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-xs font-bold text-emerald-700 hover:underline"
-                >
-                  Download Full Res &rarr;
-                </a>
+                <div className="flex items-center gap-3">
+                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+                    Status: {inspectingImage.processing_status || "processed"} ({inspectingImage.segmentation_status || "processed"})
+                  </span>
+                  <a
+                    href={soilImageFileUrl(inspectingImage.image_id, "original")}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs font-bold text-emerald-700 hover:underline"
+                  >
+                    Download Original &rarr;
+                  </a>
+                </div>
               </div>
 
               {/* Image Viewport */}
-              {inspectVariant === "side-by-side" ? (
-                <div className="grid gap-4 sm:grid-cols-2">
+              {inspectVariant === "compare-all" ? (
+                <div className="grid gap-4 sm:grid-cols-3">
                   <div className="space-y-2">
                     <span className="text-xs font-bold text-slate-600 block">
-                      Original Capture (Uncropped)
+                      1. Original Capture
                     </span>
                     <div className="aspect-[4/3] rounded-2xl bg-black overflow-hidden border border-slate-200">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -406,13 +423,27 @@ export default function ImagesPage() {
 
                   <div className="space-y-2">
                     <span className="text-xs font-bold text-slate-600 block">
-                      CNN Preprocessed (224 x 224 Lanczos)
+                      2. Color Corrected (224×224)
                     </span>
                     <div className="aspect-[4/3] rounded-2xl bg-slate-900 overflow-hidden border border-slate-200">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={soilImageFileUrl(inspectingImage.image_id, "processed")}
-                        alt="Processed"
+                        src={soilImageFileUrl(inspectingImage.image_id, "corrected")}
+                        alt="Color Corrected"
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <span className="text-xs font-bold text-slate-600 block">
+                      3. GrabCut Segmented
+                    </span>
+                    <div className="aspect-[4/3] rounded-2xl bg-slate-100 overflow-hidden border border-slate-200">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={soilImageFileUrl(inspectingImage.image_id, "segmented")}
+                        alt="GrabCut Segmented"
                         className="h-full w-full object-contain"
                       />
                     </div>
@@ -422,10 +453,13 @@ export default function ImagesPage() {
                 <div className="aspect-[16/9] w-full rounded-2xl bg-black overflow-hidden border border-slate-200">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={soilImageFileUrl(
-                      inspectingImage.image_id,
-                      inspectVariant === "original" ? "original" : "processed",
-                    )}
+                    src={
+                      inspectVariant === "heatmap"
+                        ? soilImagesApi.explainHeatmapUrl(inspectingImage.image_id)
+                        : inspectVariant === "gradcam"
+                        ? soilImagesApi.gradcamUrl(inspectingImage.image_id)
+                        : soilImageFileUrl(inspectingImage.image_id, inspectVariant)
+                    }
                     alt="Inspect focus"
                     className="h-full w-full object-contain"
                   />
@@ -513,6 +547,33 @@ export default function ImagesPage() {
                         </div>
                       </div>
                     </div>
+
+                    {cnnPrediction && (
+                      <div className="sm:col-span-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-indigo-800 uppercase tracking-wide">
+                            PyTorch CNN Physical Soil Grading ({cnnPrediction.backbone || "resnet18"})
+                          </span>
+                          <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
+                            {cnnPrediction.available
+                              ? `${cnnPrediction.prediction} (${Math.round((cnnPrediction.confidence || 0) * 100)}%)`
+                              : cnnPrediction.status}
+                          </span>
+                        </div>
+                        {cnnPrediction.probabilities && (
+                          <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                            {Object.entries(cnnPrediction.probabilities).map(([cls, prob]) => (
+                              <div key={cls} className="rounded-lg bg-white p-2 border border-indigo-100 text-xs">
+                                <div className="flex justify-between font-semibold text-slate-700">
+                                  <span className="truncate">{cls}</span>
+                                  <span>{Math.round(prob * 100)}%</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ) : !loadingAnalysis ? (
                   <p className="text-xs text-slate-500">

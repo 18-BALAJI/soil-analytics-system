@@ -24,6 +24,7 @@ class SoilImage(Base):
     soil_record: Mapped["SoilRecord | None"] = relationship(
         back_populates="soil_images",
     )
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
 
     original_filename: Mapped[str | None] = mapped_column(
         String(255),

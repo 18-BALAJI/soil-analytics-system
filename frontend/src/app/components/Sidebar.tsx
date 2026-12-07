@@ -13,39 +13,49 @@ import {
   Sparkles,
   TableProperties,
   X,
+  LogOut,
+  Users,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { getHealth } from "../lib/api";
+import { AuthUser, authApi, getHealth } from "../lib/api";
+import { useI18n } from "../lib/i18n";
+import { useRouter } from "next/navigation";
 
 const navigationItems = [
   {
     href: "/dashboard",
-    label: "Dashboard Overview",
+    labelKey: "nav_dashboard",
     icon: BarChart3,
     badge: null,
   },
   {
     href: "/analysis",
-    label: "AI Soil Analysis",
+    labelKey: "nav_analysis",
     icon: FlaskConical,
     badge: "AI Pro",
   },
   {
     href: "/records",
-    label: "Soil Test Records",
+    labelKey: "nav_records",
     icon: TableProperties,
     badge: null,
   },
   {
     href: "/images",
-    label: "Soil Vision Gallery",
+    labelKey: "nav_images",
     icon: Images,
     badge: null,
   },
   {
     href: "/settings",
-    label: "System Settings",
+    labelKey: "nav_settings",
     icon: Settings,
+    badge: null,
+  },
+  {
+    href: "/admin/users",
+    labelKey: "nav_admin",
+    icon: Users,
     badge: null,
   },
 ];
@@ -58,7 +68,10 @@ export default function Sidebar({
   onClose: () => void;
 }) {
   const pathname = usePathname();
+  const { t } = useI18n();
   const [healthy, setHealthy] = useState<boolean | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const router = useRouter();
 
   useEffect(() => {
     let active = true;
@@ -73,6 +86,16 @@ export default function Sidebar({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    authApi.me().then((account) => { if (active) setUser(account); }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  async function signOut() {
+    try { await authApi.logout(); } finally { router.replace("/login"); }
+  }
 
   return (
     <>
@@ -96,7 +119,7 @@ export default function Sidebar({
             className="flex items-center gap-3 group"
             onClick={onClose}
           >
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white shadow-md shadow-emerald-500/20 transition-transform group-hover:scale-105">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#174b35] text-white transition-transform group-hover:scale-[1.03]">
               <Leaf size={22} className="stroke-[2.2]" />
             </div>
             <div>
@@ -129,8 +152,8 @@ export default function Sidebar({
             Navigation Menu
           </div>
           <nav className="space-y-1.5">
-            {navigationItems.map((item) => {
-              const active = pathname === item.href;
+            {navigationItems.filter((item) => item.href !== "/admin/users" || user?.roles.includes("ADMIN")).map((item) => {
+              const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
               const Icon = item.icon;
               return (
                 <Link
@@ -139,7 +162,7 @@ export default function Sidebar({
                   onClick={onClose}
                   className={`group flex items-center justify-between rounded-xl px-3.5 py-3 text-sm font-semibold transition-all ${
                     active
-                      ? "bg-gradient-to-r from-emerald-50 to-teal-50/60 text-emerald-700 shadow-sm border border-emerald-200/60"
+                      ? "bg-emerald-50 text-emerald-900 border border-emerald-200/70"
                       : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                   }`}
                 >
@@ -152,7 +175,7 @@ export default function Sidebar({
                           : "text-slate-400 group-hover:text-slate-600"
                       }`}
                     />
-                    <span>{item.label}</span>
+                    <span>{t(item.labelKey)}</span>
                   </div>
                   {item.badge ? (
                     <span className="flex items-center gap-1 rounded-full bg-emerald-100/90 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
@@ -172,13 +195,13 @@ export default function Sidebar({
           </nav>
 
           {/* Quick AI Diagnostics Banner */}
-          <div className="mt-8 rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-transparent p-4">
+          <div className="mt-8 rounded-xl border border-emerald-100 bg-[#f5f8f4] p-4">
             <div className="flex items-center gap-2 text-xs font-bold text-emerald-900">
               <Sparkles size={14} className="text-emerald-600" />
               <span>Smart Recommendation</span>
             </div>
             <p className="mt-1 text-xs text-slate-600 leading-relaxed">
-              ML algorithms analyze NPK, pH & visual texture to generate custom crop advisories.
+              Lab measurements power nutrient guidance. Image tools add color and texture context.
             </p>
             <Link
               href="/analysis"
@@ -192,6 +215,16 @@ export default function Sidebar({
 
         {/* Live System Status & User Card in Sidebar Footer */}
         <div className="border-t border-slate-100 p-4">
+          <div className="mb-3 flex items-center gap-3 px-1">
+            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-950">
+              {(user?.full_name || "SS").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-slate-800">{user?.full_name || "Verified account"}</p>
+              <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-500">{user?.roles[0] || "Account"}</p>
+            </div>
+            <button type="button" onClick={() => void signOut()} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900" aria-label="Sign out" title="Sign out"><LogOut size={16} /></button>
+          </div>
           <div className="rounded-xl bg-slate-50 p-3 border border-slate-200/60">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-600 flex items-center gap-1.5">

@@ -1,0 +1,88 @@
+{
+  "available": true,
+  "status": "TRAINED",
+  "model_version": "1.0.0",
+  "backbone": "resnet18",
+  "trained_at": "2026-12-06T11:21:01.481887+00:00",
+  "random_seed": 42,
+  "epochs": 8,
+  "dataset_source": "Zenodo 14725633 (Close range soil images + PSD CSVs)",
+  "dataset_doi": "10.5281/zenodo.14725633",
+  "dataset_license": "CC-BY-4.0",
+  "classes": [
+    "Fine-Grained (Silt/Clay)",
+    "Medium-Grained (Sand/Loam)",
+    "Coarse-Grained (Gravelly)"
+  ],
+  "split_counts": {
+    "train": 91,
+    "validation": 21,
+    "test": 23
+  },
+  "best_validation_macro_f1": 0.6296,
+  "dummy_baseline": {
+    "macro_f1": 0.2286,
+    "balanced_accuracy": 0.3333
+  },
+  "test_metrics": {
+    "macro_f1": 0.5686,
+    "balanced_accuracy": 0.6667,
+    "classification_report": {
+      "Fine-Grained (Silt/Clay)": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 5.0
+      },
+      "Medium-Grained (Sand/Loam)": {
+        "precision": 0.5454545454545454,
+        "recall": 1.0,
+        "f1-score": 0.7058823529411765,
+        "support": 6.0
+      },
+      "Coarse-Grained (Gravelly)": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 12.0
+      },
+      "accuracy": 0.782608695652174,
+      "macro avg": {
+        "precision": 0.5151515151515151,
+        "recall": 0.6666666666666666,
+        "f1-score": 0.5686274509803922,
+        "support": 23.0
+      },
+      "weighted avg": {
+        "precision": 0.6640316205533597,
+        "recall": 0.782608695652174,
+        "f1-score": 0.7058823529411764,
+        "support": 23.0
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "Fine-Grained (Silt/Clay)",
+        "Medium-Grained (Sand/Loam)",
+        "Coarse-Grained (Gravelly)"
+      ],
+      "matrix": [
+        [
+          0,
+          5,
+          0
+        ],
+        [
+          0,
+          6,
+          0
+        ],
+        [
+          0,
+          0,
+          12
+        ]
+      ]
+    }
+  }
+}

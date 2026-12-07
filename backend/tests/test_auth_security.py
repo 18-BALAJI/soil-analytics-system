@@ -1,0 +1,244 @@
+from secrets import token_hex
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+import pytest
+from backend.app.api import auth as auth_api
+from backend.app.core.database import SessionLocal
+from backend.app.core.security import hash_otp, hash_password, password_meets_minimum, verify_password
+from backend.app.main import app
+from backend.app.models import SoilImage, SoilRecord, User
+from backend.app.api.auth import _identify
+from backend.app.core.config import Settings
+from backend.app.core.config import settings
+from backend.app.services.auth_delivery import require_delivery_configured
+
+
+def _headers(client: TestClient, authenticated: bool = False) -> dict[str, str]:
+    headers = {"Origin": "http://localhost:3000"}
+    if authenticated:
+        headers["X-CSRF-Token"] = client.cookies.get("soil_csrf", "")
+    return headers
+
+
+def test_password_and_otp_hashing():
+    encoded = hash_password("Field-Soil-Strong-Password-9!")
+    assert encoded.startswith("scrypt$")
+    assert verify_password("Field-Soil-Strong-Password-9!", encoded)
+    assert not verify_password("incorrect", encoded)
+    assert hash_otp("012345") != "012345"
+    assert password_meets_minimum("abc12")
+    assert not password_meets_minimum("abc1")
+    assert _identify("+919876543210") == ("+919876543210", "phone")
+    with pytest.raises(HTTPException):
+        _identify("+91987654321")
+    assert Settings(DATABASE_URL="postgresql://localhost/test", DEBUG="release").DEBUG is False
+
+
+def test_registration_and_reset_accept_five_character_passwords():
+    from backend.app.schemas.auth import PasswordResetInput, RegisterInput
+
+    registration = RegisterInput(full_name="Test User", email="five@example.test", password="abc12", terms_accepted=True)
+    reset = PasswordResetInput(identifier="five@example.test", code="123456", new_password="abc12")
+    assert registration.password == reset.new_password == "abc12"
+
+
+def test_email_otp_fails_clearly_when_smtp_is_unconfigured(monkeypatch):
+    monkeypatch.setattr(settings, "OTP_DELIVERY_PROVIDER", "")
+    monkeypatch.setattr(settings, "EMAIL_OTP_PROVIDER", "smtp")
+    monkeypatch.setattr(settings, "SMTP_HOST", "")
+    monkeypatch.setattr(settings, "EMAIL_FROM", "")
+    with pytest.raises(HTTPException) as exc_info:
+        require_delivery_configured("email")
+    assert exc_info.value.status_code == 503
+    assert "SMTP_HOST" in exc_info.value.detail
+
+
+def test_otp_registration_ownership_reset_rotation_and_logout(monkeypatch):
+    sent_codes: list[tuple[str, str]] = []
+    monkeypatch.setattr(auth_api, "deliver_otp", lambda identifier, kind, code, purpose: sent_codes.append((purpose, code)))
+    monkeypatch.setattr(auth_api, "require_delivery_configured", lambda _kind: None)
+    suffix = token_hex(6)
+    alice_email = f"alice-{suffix}@example.test"
+    bob_email = f"bob-{suffix}@example.test"
+    charlie_email = f"charlie-{suffix}@example.test"
+    alice_id = 0
+    test_prefix = f"10.{int(suffix[:2], 16)}.{int(suffix[2:4], 16)}"
+    alice_test_ip = f"{test_prefix}.1"
+    bob_test_ip = f"{test_prefix}.2"
+    client = TestClient(app, client=(alice_test_ip, 12345))
+    other = TestClient(app, client=(bob_test_ip, 12345))
+
+    try:
+        registration = client.post("/api/auth/register", headers=_headers(client), json={
+            "full_name": "Alice Farmer", "email": alice_email,
+            "password": "Soil-Sense-Strong-92!", "terms_accepted": True,
+        })
+        assert registration.status_code == 202
+        assert "access_token" not in registration.text
+        duplicate = client.post("/api/auth/register", headers=_headers(client), json={
+            "full_name": "Alice Duplicate", "email": alice_email,
+            "password": "Different-Strong-92!", "terms_accepted": True,
+        })
+        assert duplicate.status_code == registration.status_code
+        assert duplicate.json() == registration.json()
+        assert len(sent_codes) == 1
+        first_code = sent_codes[-1][1]
+
+        db = SessionLocal()
+        alice = db.query(User).filter(User.normalized_email == alice_email).one()
+        assert not alice.is_active
+        alice_id = alice.id
+        db.close()
+
+        verified = client.post("/api/auth/verify-otp", headers=_headers(client), json={
+            "identifier": alice_email, "code": first_code, "purpose": "register",
+        })
+        assert verified.status_code == 200
+        assert verified.json()["user"]["roles"] == ["FARMER"]
+        assert client.cookies.get("soil_access")
+        assert client.cookies.get("soil_refresh")
+        assert client.get("/api/auth/me").status_code == 200
+
+        created = client.post("/api/soil-records/", headers=_headers(client, True), json={
+            "sample_code": f"AUTH-{suffix}", "nitrogen": 100, "phosphorus": 40,
+            "potassium": 80, "ph": 6.4, "organic_matter": 2.5, "moisture": 20,
+        })
+        assert created.status_code == 201
+        record_id = created.json()["id"]
+
+        bob = other.post("/api/auth/register", headers=_headers(other), json={
+            "full_name": "Bob Farmer", "email": bob_email,
+            "password": "Soil-Sense-Strong-93!", "terms_accepted": True,
+        })
+        assert bob.status_code == 202
+        other.post("/api/auth/verify-otp", headers=_headers(other), json={
+            "identifier": bob_email, "code": sent_codes[-1][1], "purpose": "register",
+        }).raise_for_status()
+        assert other.get(f"/api/soil-records/{record_id}").status_code == 404
+
+        def fail_delivery(*_args):
+            raise RuntimeError("provider failure")
+
+        monkeypatch.setattr(auth_api, "deliver_otp", fail_delivery)
+        failed_delivery = client.post("/api/auth/register", headers=_headers(client, True), json={
+            "full_name": "Charlie Farmer", "email": charlie_email,
+            "password": "Soil-Sense-Strong-95!", "terms_accepted": True,
+        })
+        assert failed_delivery.status_code == 202
+        retry_after_failure = client.post("/api/auth/register", headers=_headers(client, True), json={
+            "full_name": "Charlie Existing", "email": charlie_email,
+            "password": "Soil-Sense-Strong-95!", "terms_accepted": True,
+        })
+        assert retry_after_failure.status_code == failed_delivery.status_code
+        assert retry_after_failure.json() == failed_delivery.json()
+        monkeypatch.setattr(auth_api, "deliver_otp", lambda identifier, kind, code, purpose: sent_codes.append((purpose, code)))
+
+        old_refresh = client.cookies.get("soil_refresh")
+        rotated = client.post("/api/auth/refresh", headers=_headers(client, True))
+        assert rotated.status_code == 200
+        assert client.cookies.get("soil_refresh") != old_refresh
+
+        client.post("/api/auth/forgot-password", headers=_headers(client, True), json={"identifier": alice_email}).raise_for_status()
+        reset_code = sent_codes[-1][1]
+        reset = client.post("/api/auth/reset-password", headers=_headers(client, True), json={
+            "identifier": alice_email, "code": reset_code, "new_password": "New-Soil-Strong-94!",
+        })
+        assert reset.status_code == 200
+        assert client.get("/api/soil-records/summary").status_code == 401
+
+        login = client.post("/api/auth/login", headers=_headers(client), json={
+            "identifier": alice_email, "password": "New-Soil-Strong-94!", "remember_me": True,
+        })
+        assert login.status_code == 202
+        login_code = sent_codes[-1][1]
+        client.post("/api/auth/verify-otp", headers=_headers(client), json={
+            "identifier": alice_email, "code": login_code, "purpose": "login",
+        }).raise_for_status()
+        assert client.get("/api/soil-records/summary").status_code == 200
+
+        assert client.post("/api/auth/logout", headers=_headers(client, True)).status_code == 200
+        assert client.get("/api/soil-records/summary").status_code == 401
+        replay = client.post("/api/auth/verify-otp", headers=_headers(client), json={
+            "identifier": alice_email, "code": login_code, "purpose": "login",
+        })
+        assert replay.status_code == 400
+    finally:
+        db = SessionLocal()
+        owned_ids = [row[0] for row in db.query(SoilRecord.id).filter(SoilRecord.owner_id.in_((alice_id,))).all()]
+        if owned_ids:
+            db.query(SoilImage).filter(SoilImage.soil_id.in_(owned_ids)).delete(synchronize_session=False)
+        db.query(SoilRecord).filter(SoilRecord.owner_id == alice_id).delete(synchronize_session=False)
+        db.query(User).filter(User.normalized_email.in_((alice_email, bob_email, charlie_email))).delete(synchronize_session=False)
+        db.commit()
+        db.close()
+        client.close()
+        other.close()
+
+
+def test_sensitive_record_endpoints_require_session():
+    client = TestClient(app)
+    try:
+        assert client.get("/api/soil-records/").status_code == 401
+        assert client.get("/api/soil-images/").status_code == 401
+        assert client.get("/api/assessments/1").status_code == 401
+    finally:
+        client.close()
+
+
+def test_smtp_prefers_ipv4_and_retries_transient_dns(monkeypatch):
+    import socket
+    from backend.app.services import auth_delivery
+
+    calls = {"v4": 0}
+
+    def fake_getaddrinfo(host, port, family=0, type=0):
+        if family == socket.AF_INET:
+            calls["v4"] += 1
+            if calls["v4"] == 1:
+                raise socket.gaierror("temporary dns failure")
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.10", port))]
+        return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:db8::1", port, 0, 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    resolved = auth_delivery._resolve_smtp_ips("smtp.example.com", 465)
+    assert resolved == [(socket.AF_INET, "192.0.2.10")]
+
+
+def test_failed_otp_delivery_does_not_lock_resend_cooldown(monkeypatch):
+    suffix = token_hex(6)
+    email = f"retry-{suffix}@example.test"
+    user_id = 0
+    ip = f"10.{int(suffix[:2], 16)}.{int(suffix[2:4], 16)}.9"
+    client = TestClient(app, client=(ip, 12345))
+    try:
+        monkeypatch.setattr(auth_api, "require_delivery_configured", lambda _kind: None)
+
+        def fail_once(*_args):
+            raise TimeoutError("smtp timeout")
+
+        monkeypatch.setattr(auth_api, "deliver_otp", fail_once)
+        r1 = client.post("/api/auth/register", headers=_headers(client), json={
+            "full_name": "Retry User", "email": email,
+            "password": "Soil-Sense-Strong-99!", "terms_accepted": True,
+        })
+        assert r1.status_code == 202
+
+        sent_codes: list[str] = []
+        monkeypatch.setattr(auth_api, "deliver_otp", lambda _id, _k, code, _p: sent_codes.append(code))
+        r2 = client.post("/api/auth/send-otp", headers=_headers(client), json={
+            "identifier": email, "purpose": "register",
+        })
+        assert r2.status_code == 202
+        assert len(sent_codes) == 1
+
+        db = SessionLocal()
+        user_id = db.query(User.id).filter(User.normalized_email == email).scalar() or 0
+        db.close()
+    finally:
+        if user_id:
+            db = SessionLocal()
+            db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
+            db.commit()
+            db.close()
+        client.close()

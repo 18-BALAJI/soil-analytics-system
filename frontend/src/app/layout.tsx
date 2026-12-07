@@ -1,30 +1,39 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+import { LanguageProvider } from "./lib/i18n";
+import PwaRegister from "./components/PwaRegister";
 
 export const metadata: Metadata = {
   title: "SoilSense AI",
-  description: "AI-Powered Soil Analytics System",
+  description:
+    "AI-Powered Soil Analytics System for Nutrient Assessment & Intelligent Crop Advisory",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "SoilSense AI",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#174b35",
+  width: "device-width",
+  initialScale: 1,
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className="h-full antialiased"
       data-scroll-behavior="smooth"
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <LanguageProvider>
+          <PwaRegister />
+          {children}
+        </LanguageProvider>
+      </body>
     </html>
   );
 }

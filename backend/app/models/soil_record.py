@@ -1,7 +1,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, Integer, String, func
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.core.database import Base
@@ -26,6 +26,7 @@ class SoilRecord(Base):
         String(255),
         nullable=True,
     )
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
 
     nitrogen: Mapped[float] = mapped_column(Float, nullable=False)
     phosphorus: Mapped[float] = mapped_column(Float, nullable=False)

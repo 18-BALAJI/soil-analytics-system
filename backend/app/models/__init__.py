@@ -1,4 +1,5 @@
 from backend.app.models.soil_record import SoilRecord
 from backend.app.models.soil_image import SoilImage
+from backend.app.models.auth import User, Role, OtpVerification, RefreshToken, LoginAuditLog
 
-__all__ = ["SoilRecord", "SoilImage"]
+__all__ = ["SoilRecord", "SoilImage", "User", "Role", "OtpVerification", "RefreshToken", "LoginAuditLog"]

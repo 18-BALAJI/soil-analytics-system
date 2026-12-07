@@ -13,6 +13,10 @@ class SoilImageResponse(BaseModel):
     width: int | None = None
     height: int | None = None
     processing_status: str | None = None
+    segmentation_status: str | None = None
+    has_corrected: bool = False
+    has_segmented: bool = False
+    has_mask: bool = False
     uploaded_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

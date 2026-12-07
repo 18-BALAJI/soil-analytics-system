@@ -54,3 +54,36 @@ npm run dev
 
 Visit [http://localhost:3000](http://localhost:3000) in your browser.
 Interactive API documentation is accessible at [http://127.0.0.1:8010/docs](http://127.0.0.1:8010/docs).
+
+## Authentication setup
+
+Authentication uses verified email or mobile OTP, scrypt password hashes, short-lived signed access cookies, and rotating opaque refresh cookies. Passwords must be at least 5 characters and are limited to 128 characters. Browser API calls pass through the Next.js same-origin `/api/*` proxy; authorization is enforced by FastAPI on each protected request.
+
+1. Install the backend dependencies, including the phone-number validation package:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+2. Apply the additive auth/ownership migration. Existing soil tables and rows are retained; legacy unowned rows are available to ADMIN and AGRONOMIST roles.
+
+   ```powershell
+   $env:DEBUG = "true"
+   .\.venv\Scripts\alembic.exe upgrade head
+   ```
+
+3. Configure SMTP and `SMS_PROVIDER=2factor` credentials from `.env.example`. Configure your sender/header and compliant OTP message text in the 2Factor account. The adapter posts the app-generated OTP through 2Factor’s [documented SMS OTP endpoint](https://www.2factor.in/API/DOCS/SMS_OTP.html), while this app retains hashed OTP state and verifies expiry and one-time use. For isolated development only, set `OTP_DELIVERY_PROVIDER=console`; codes are written to the backend log and are never returned by the API. A missing or failed live provider returns an error rather than claiming delivery.
+
+4. Provision the first administrator from a secure PowerShell session. This one-time command reads credentials from environment variables and refuses to create a second bootstrap admin:
+
+   ```powershell
+   $env:BOOTSTRAP_ADMIN_EMAIL = "admin@example.com"
+   $env:BOOTSTRAP_ADMIN_NAME = "SoilSense Administrator"
+   $env:BOOTSTRAP_ADMIN_PASSWORD = "AtLeast5Chars"
+   .\.venv\Scripts\python.exe -m scripts.provision_admin
+   Remove-Item Env:BOOTSTRAP_ADMIN_PASSWORD
+   ```
+
+5. Start the backend and frontend as above. Create Farmer and Agronomist accounts through `/register`; new public registrations are always assigned FARMER. Only an existing administrator can change roles at `/api/admin/users/{user_id}/role`.
+
+Production requires unique random `SECRET_KEY` and `OTP_HASH_SECRET` values of at least 32 characters, working SMTP settings, a 2Factor API key, HTTPS, and `APP_ENV=production`. Do not use the console provider in production.

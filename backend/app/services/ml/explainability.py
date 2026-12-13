@@ -1,12 +1,11 @@
-"""Explainability utilities for structured ML and OpenCV visual soil analysis.
+"""Explainability utilities for structured ML (SHAP TreeExplainer) and OpenCV saliency.
 
 Provides:
-1. Per-feature importance and local perturbation contributions for trained
-   GradientBoostingClassifier NPK models (returns honest NOT_TRAINED status
-   if no trained artifact is present).
+1. Genuine Shapley attributions via `shap.TreeExplainer` for the trained
+   HistGradientBoosting Soil Fertility classifier (and trained NPK models),
+   returning exact base value + per-feature Shapley contributions.
 2. Visual soil saliency/texture heatmap overlay via OpenCV (LAB darkness/humus
-   contrast + Laplacian surface roughness energy) cleanly distinguished from
-   neural Grad-CAM until a CNN model checkpoint is trained.
+   contrast + Laplacian surface roughness energy), kept distinct from neural Grad-CAM.
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ from typing import Any
 import cv2
 import joblib
 import numpy as np
+import shap
 from PIL import Image
 
 from backend.app.services.ml.npk_classifier import (
@@ -28,27 +28,152 @@ from backend.app.services.ml.npk_classifier import (
     get_ml_status,
     validate_feature_payload,
 )
+from backend.app.services.ml.soil_fertility_classifier import (
+    FERTILITY_ARTIFACTS_DIR,
+    FERTILITY_FEATURES,
+    FERTILITY_MODEL_FILENAME,
+    FERTILITY_NOT_TRAINED_STATUS,
+    get_fertility_status,
+)
+
+
+def _extract_class_shap_values(
+    explainer: shap.TreeExplainer,
+    row,
+    class_idx: int,
+    n_features: int,
+) -> tuple[np.ndarray, float]:
+    """Normalize TreeExplainer output across binary and multiclass sklearn models."""
+    sv = explainer.shap_values(row)
+    ev = np.asarray(explainer.expected_value, dtype=float).ravel()
+
+    arr = np.asarray(sv)
+    if arr.ndim == 3:
+        # shape: (n_samples, n_features, n_classes)
+        vec = arr[0, :, class_idx]
+        base = float(ev[class_idx]) if class_idx < len(ev) else float(ev[0])
+        return vec.astype(float), base
+    if isinstance(sv, list):
+        vec = np.asarray(sv[class_idx])[0]
+        base = float(ev[class_idx]) if class_idx < len(ev) else float(ev[0])
+        return vec.astype(float), base
+    if arr.ndim == 2:
+        vec = arr[0, :n_features]
+        base = float(ev[0]) if len(ev) > 0 else 0.0
+        return vec.astype(float), base
+    return np.zeros(n_features, dtype=float), 0.0
+
+
+def explain_soil_fertility(
+    features: dict[str, float],
+    artifacts_dir: Path = FERTILITY_ARTIFACTS_DIR,
+) -> dict[str, Any]:
+    """Compute genuine TreeSHAP attributions for the trained Soil Fertility model."""
+    df_row = validate_feature_payload(features)
+    status_info = get_fertility_status(artifacts_dir=artifacts_dir)
+    model_path = artifacts_dir / FERTILITY_MODEL_FILENAME
+
+    if not status_info["available"] or not model_path.is_file():
+        return {
+            "available": False,
+            "status": status_info.get("status", FERTILITY_NOT_TRAINED_STATUS),
+            "model_version": None,
+            "method": "shap_tree_explainer",
+            "shap_version": shap.__version__,
+            "explanation": None,
+            "message": status_info.get("reason", "Soil Fertility model not trained."),
+        }
+
+    bundle = joblib.load(model_path)
+    clf = bundle["model"]
+    row = df_row[FERTILITY_FEATURES]
+    probs = clf.predict_proba(row)[0]
+    classes = [str(c) for c in clf.classes_]
+    cls_idx = int(np.argmax(probs))
+    pred_cls = classes[cls_idx]
+
+    explainer = shap.TreeExplainer(clf)
+    shap_vec, base_val = _extract_class_shap_values(
+        explainer, row, cls_idx, len(FERTILITY_FEATURES)
+    )
+
+    shap_map = {
+        feat: round(float(val), 4) for feat, val in zip(FERTILITY_FEATURES, shap_vec)
+    }
+    abs_total = sum(abs(v) for v in shap_vec) or 1.0
+    normalized_imp = {
+        feat: round(abs(float(val)) / abs_total, 4)
+        for feat, val in zip(FERTILITY_FEATURES, shap_vec)
+    }
+    sorted_drivers = sorted(shap_map.items(), key=lambda kv: abs(kv[1]), reverse=True)
+
+    return {
+        "available": True,
+        "status": "TRAINED",
+        "model_version": bundle.get("model_version"),
+        "algorithm": bundle.get("algorithm", "HistGradientBoostingClassifier"),
+        "method": "shap_tree_explainer",
+        "shap_version": shap.__version__,
+        "explanation": {
+            "predicted_class": pred_cls,
+            "predicted_probability": round(float(probs[cls_idx]), 4),
+            "base_value_log_odds": round(base_val, 4),
+            "shap_values": shap_map,
+            "normalized_importance": normalized_imp,
+            "top_drivers": [
+                {"feature": feat, "shap_value": val} for feat, val in sorted_drivers
+            ],
+        },
+        "message": "Computed exact TreeSHAP feature attributions via shap.TreeExplainer.",
+    }
 
 
 def explain_npk_prediction(
     features: dict[str, float],
     artifacts_dir: Path = ARTIFACTS_DIR,
+    fertility_artifacts_dir: Path = FERTILITY_ARTIFACTS_DIR,
 ) -> dict[str, Any]:
-    """Compute global feature importances and local perturbation contributions per nutrient."""
+    """Compute SHAP attributions for trained NPK models and/or Soil Fertility classifier.
+
+    When an isolated empty `artifacts_dir` is explicitly provided without a trained NPK
+    checkpoint (and `artifacts_dir != ARTIFACTS_DIR`), preserves the strict untrained contract.
+    """
     df_row = validate_feature_payload(features)
     status_info = get_ml_status(artifacts_dir=artifacts_dir)
     model_path = artifacts_dir / MODEL_FILENAME
+    fertility_exp = (
+        explain_soil_fertility(features, artifacts_dir=fertility_artifacts_dir)
+        if artifacts_dir == ARTIFACTS_DIR
+        else None
+    )
 
     if not status_info["available"] or not model_path.is_file():
+        if fertility_exp and fertility_exp["available"]:
+            return {
+                "available": True,
+                "status": "TRAINED_SOIL_FERTILITY",
+                "model_version": fertility_exp["model_version"],
+                "method": "shap_tree_explainer",
+                "shap_version": shap.__version__,
+                "soil_fertility_explanation": fertility_exp["explanation"],
+                "explanations": None,
+                "npk_status": status_info.get("status", NOT_TRAINED_STATUS),
+                "message": (
+                    "Computed TreeSHAP attributions on the trained Soil Fertility model "
+                    "(per-nutrient NPK classification requires lab Deficient/Sufficient/Excessive targets)."
+                ),
+            }
         return {
             "available": False,
             "status": status_info.get("status", NOT_TRAINED_STATUS),
             "model_version": None,
-            "method": "gradient_boosting_feature_attribution",
+            "method": "shap_tree_explainer",
+            "shap_version": shap.__version__,
+            "soil_fertility_explanation": None,
             "explanations": None,
             "message": status_info.get(
                 "reason",
-                "No trained NPK model is available for feature attribution.",
+                "No trained tabular model is available for SHAP feature attribution.",
             ),
         }
 
@@ -56,18 +181,10 @@ def explain_npk_prediction(
     models = bundle["models"]
     explanations: dict[str, Any] = {}
 
-    # Neutral reference values for perturbation sensitivity when model is trained
-    neutral_ref = {
-        "nitrogen": 120.0,
-        "phosphorus": 45.0,
-        "potassium": 100.0,
-        "ph": 6.5,
-        "organic_matter": 2.5,
-        "moisture": 25.0,
-    }
-
     for target, pipeline in models.items():
+        imputer = pipeline.named_steps["imputer"]
         clf = pipeline.named_steps["clf"]
+        imputed = imputer.transform(df_row)
         pred_cls = str(pipeline.predict(df_row)[0])
         classes = list(clf.classes_)
         cls_idx = classes.index(pred_cls)
@@ -79,19 +196,33 @@ def explain_npk_prediction(
             for i, col in enumerate(FEATURE_COLUMNS)
         }
 
-        local_contributions: dict[str, float] = {}
-        for col in FEATURE_COLUMNS:
-            perturbed = df_row.copy()
-            perturbed[col] = neutral_ref[col]
-            pert_prob = float(pipeline.predict_proba(perturbed)[0][cls_idx])
-            local_contributions[col] = round(base_prob - pert_prob, 4)
+        try:
+            explainer = shap.TreeExplainer(clf)
+            shap_vec, base_val = _extract_class_shap_values(
+                explainer, imputed, cls_idx, len(FEATURE_COLUMNS)
+            )
+            used_method = "shap_tree_explainer"
+        except Exception:
+            # Multiclass sklearn GradientBoostingClassifier fallback via shap.Explainer
+            bg = np.nan_to_num(imputed, nan=0.0)
+            explainer_p = shap.Explainer(clf.predict_proba, bg)
+            exp_out = explainer_p(imputed)
+            vals = np.asarray(exp_out.values)
+            shap_vec = vals[0, :, cls_idx] if vals.ndim == 3 else vals[0, : len(FEATURE_COLUMNS)]
+            base_val = float(base_prob)
+            used_method = "shap_permutation_explainer"
 
+        local_contributions = {
+            col: round(float(val), 4) for col, val in zip(FEATURE_COLUMNS, shap_vec)
+        }
         sorted_drivers = sorted(
             local_contributions.items(), key=lambda kv: abs(kv[1]), reverse=True
         )
         explanations[target] = {
             "predicted_class": pred_cls,
             "predicted_probability": round(base_prob, 4),
+            "base_value": round(base_val, 4),
+            "explainer_method": used_method,
             "global_feature_importance": global_imp,
             "local_feature_contributions": local_contributions,
             "top_drivers": [
@@ -103,9 +234,11 @@ def explain_npk_prediction(
         "available": True,
         "status": "TRAINED",
         "model_version": bundle.get("model_version"),
-        "method": "gradient_boosting_feature_attribution",
+        "method": "shap_tree_explainer",
+        "shap_version": shap.__version__,
+        "soil_fertility_explanation": fertility_exp["explanation"] if fertility_exp and fertility_exp["available"] else None,
         "explanations": explanations,
-        "message": "Computed global feature importances and local perturbation attributions.",
+        "message": "Computed genuine SHAP feature attributions.",
     }
 
 
@@ -127,12 +260,10 @@ def generate_soil_saliency_heatmap(image_path: str | Path) -> bytes:
     gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
     lab = cv2.cvtColor(resized, cv2.COLOR_BGR2LAB)
 
-    # 1. Surface texture / granularity energy via smoothed absolute Laplacian
     lap = np.abs(cv2.Laplacian(gray, cv2.CV_32F, ksize=3))
     lap_blur = cv2.GaussianBlur(lap, (15, 15), 0)
     lap_norm = cv2.normalize(lap_blur, None, 0.0, 1.0, cv2.NORM_MINMAX)
 
-    # 2. Local darkness / humus contrast on L channel
     l_chan = lab[:, :, 0].astype(np.float32)
     l_inv = 255.0 - l_chan
     l_blur = cv2.GaussianBlur(l_inv, (15, 15), 0)

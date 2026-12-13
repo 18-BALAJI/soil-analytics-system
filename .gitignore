@@ -1,4 +1,4 @@
-﻿# Environment variables and secrets
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
@@ -28,6 +28,9 @@ data/labels/*
 !data/external/.gitkeep
 !data/labels/.gitkeep
 !data/labels/dataset_manifest.json
+!data/labels/foliar_manifest.json
+!data/labels/soil_fertility_manifest.json
+!data/labels/soil_texture_manifest.json
 
 # Uploaded files
 uploads/

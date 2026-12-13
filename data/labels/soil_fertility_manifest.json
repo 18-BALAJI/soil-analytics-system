@@ -1,0 +1,23 @@
+{
+  "generated_at": "2026-12-13T03:57:08.212233+00:00",
+  "dataset_source": "Indian Laboratory Soil Fertility Dataset (Mendeley / NouraAlgohary deduplicated lab records)",
+  "source_url": "https://raw.githubusercontent.com/NouraAlgohary/Soil-Quality-Fertility-Prediction/main/Data/Raw%20Data.csv",
+  "raw_rows": 1288,
+  "exact_duplicates_removed": 408,
+  "curated_rows": 880,
+  "unit_conversions": {
+    "nitrogen_phosphorus_potassium": "kg/ha divided by 2.24 -> mg/kg (15 cm soil furrow slice)",
+    "organic_matter": "Organic Carbon (OC%) multiplied by 1.724 -> Organic Matter (%)"
+  },
+  "class_counts": {
+    "Medium Fertility": 440,
+    "Low Fertility": 401,
+    "High Fertility": 39
+  },
+  "split_counts": {
+    "train": 704,
+    "test": 176
+  },
+  "csv_path": "data/external/soil_fertility/soil_fertility_curated.csv",
+  "csv_sha256": "eb3734b7705ab768bda5080494c7435678b2f9c651ac9b8a9c1aeb3401f31156"
+}

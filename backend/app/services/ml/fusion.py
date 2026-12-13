@@ -22,6 +22,10 @@ from backend.app.services.ml.npk_classifier import (
     ARTIFACTS_DIR,
     predict_npk_deficiency,
 )
+from backend.app.services.ml.soil_fertility_classifier import (
+    FERTILITY_ARTIFACTS_DIR,
+    predict_soil_fertility,
+)
 from backend.app.services.soil_advisory import evaluate_soil_health
 
 
@@ -30,8 +34,9 @@ def run_multimodal_fusion(
     image_path: str | Path | None = None,
     ml_artifacts_dir: Path = ARTIFACTS_DIR,
     cnn_artifacts_dir: Path = CNN_ARTIFACTS_DIR,
+    fertility_artifacts_dir: Path = FERTILITY_ARTIFACTS_DIR,
 ) -> dict[str, Any]:
-    """Run structured, visual, CNN, and multimodal consistency synthesis."""
+    """Run structured, visual, CNN, soil fertility, and multimodal consistency synthesis."""
     rule_based = evaluate_soil_health(
         nitrogen=features["nitrogen"],
         phosphorus=features["phosphorus"],
@@ -41,6 +46,7 @@ def run_multimodal_fusion(
         moisture=features["moisture"],
     )
     ml_npk = predict_npk_deficiency(features, artifacts_dir=ml_artifacts_dir)
+    ml_fertility = predict_soil_fertility(features, artifacts_dir=fertility_artifacts_dir)
 
     visual_cv = None
     cnn_result = None
@@ -66,6 +72,12 @@ def run_multimodal_fusion(
                 "Visual color/humus profile is consistent with laboratory organic matter measurement."
             )
 
+    if ml_fertility.get("available"):
+        cross_modal_notes.append(
+            f"Soil Fertility Classifier ({ml_fertility['algorithm']} v{ml_fertility['model_version']}) "
+            f"predicted {ml_fertility['prediction']} ({round((ml_fertility['confidence'] or 0) * 100, 1)}% confidence)."
+        )
+
     if cnn_result and cnn_result.get("available"):
         cross_modal_notes.append(
             f"CNN ({cnn_result['backbone']} v{cnn_result['model_version']}) classified soil physical grading as "
@@ -79,6 +91,7 @@ def run_multimodal_fusion(
             **rule_based,
         },
         "ml_npk_prediction": ml_npk,
+        "ml_soil_fertility": ml_fertility,
         "visual_analysis": visual_cv,
         "cnn_soil_classification": cnn_result,
         "cross_modal_notes": cross_modal_notes,

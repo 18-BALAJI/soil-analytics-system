@@ -8,8 +8,11 @@ from backend.app.models import SoilImage, SoilRecord
 from backend.app.services.ml import (
     explain_npk_prediction,
     get_cnn_status,
+    get_fertility_status,
+    get_foliar_cnn_status,
     get_ml_status,
     predict_npk_deficiency,
+    predict_soil_fertility,
     run_multimodal_fusion,
 )
 from backend.app.services.storage import get_storage_status, resolve_storage_path
@@ -42,9 +45,20 @@ class MultimodalFusionRequest(NutrientPredictionRequest):
 def ml_model_status():
     """Report availability, version, and metadata of trained ML & CNN models."""
     status_payload = get_ml_status()
+    status_payload["soil_fertility_classifier"] = get_fertility_status()
     status_payload["cnn_soil_classifier"] = get_cnn_status()
+    status_payload["foliar_npk_classifier"] = get_foliar_cnn_status()
     status_payload["storage"] = get_storage_status()
     return status_payload
+
+
+@router.post("/fertility/predict")
+def predict_fertility_grade(payload: NutrientPredictionRequest):
+    """Predict laboratory soil fertility grade (Low / Medium / High Fertility) via HistGradientBoostingClassifier."""
+    try:
+        return predict_soil_fertility(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/nutrient-deficiency/predict")
@@ -55,7 +69,9 @@ def predict_nutrient_deficiency(payload: NutrientPredictionRequest):
     when no trained model artifact exists, without mixing in rule-based heuristics.
     """
     try:
-        return predict_npk_deficiency(payload.model_dump())
+        npk_res = predict_npk_deficiency(payload.model_dump())
+        npk_res["soil_fertility_prediction"] = predict_soil_fertility(payload.model_dump())
+        return npk_res
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

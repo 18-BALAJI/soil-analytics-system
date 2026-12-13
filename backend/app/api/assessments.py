@@ -35,7 +35,9 @@ from backend.app.services.image_processing import (
     validate_soil_image,
 )
 from backend.app.services.ml import (
+    generate_foliar_gradcam_overlay,
     generate_gradcam_overlay,
+    predict_foliar_cnn,
     predict_soil_cnn,
     run_multimodal_fusion,
 )
@@ -197,6 +199,7 @@ async def create_full_soil_assessment(
         "visual_analysis": visual_analysis if visual_analysis is not None else fusion["visual_analysis"],
         "rule_based_advisory": fusion["rule_based_advisory"],
         "ml_npk_prediction": fusion["ml_npk_prediction"],
+        "ml_soil_fertility": fusion["ml_soil_fertility"],
         "cnn_soil_classification": fusion["cnn_soil_classification"],
         "cross_modal_notes": fusion["cross_modal_notes"],
         "fusion_mode": fusion["fusion_mode"],
@@ -207,12 +210,16 @@ async def create_full_soil_assessment(
 async def screen_soil_image_only(
     user: CurrentUser,
     file: UploadFile = File(...),
+    target: str = Form("soil"),
 ):
-    """Run image-only physical soil screening (OpenCV + ResNet-18 CNN + Grad-CAM) without requiring lab metrics."""
+    """Run image-only screening (soil physical grading OR foliar NPK deficiency CNN + Grad-CAM)."""
     void_user = user.id
     _ = void_user
+    normalized_target = target.strip().lower()
+    if normalized_target not in {"soil", "foliar"}:
+        raise HTTPException(status_code=422, detail="target must be 'soil' or 'foliar'.")
     if not file or not file.filename:
-        raise HTTPException(status_code=400, detail="Soil image file is required.")
+        raise HTTPException(status_code=400, detail="Soil or crop leaf image file is required.")
     if file.content_type not in {"image/jpeg", "image/png", "application/octet-stream"}:
         raise HTTPException(status_code=415, detail="Only JPEG and PNG images are supported.")
 
@@ -227,12 +234,47 @@ async def screen_soil_image_only(
         tmp = Path(tmpdir)
         ext = ".jpg" if image_format == "JPEG" else ".png"
         orig_path = tmp / f"orig{ext}"
+        orig_path.write_bytes(image_bytes)
+
+        def _b64_png(png_data: bytes | None) -> str | None:
+            if not png_data:
+                return None
+            return "data:image/png;base64," + base64.b64encode(png_data).decode("ascii")
+
+        visual_analysis = analyze_soil_visuals(orig_path)
+
+        if normalized_target == "foliar":
+            foliar_result = predict_foliar_cnn(orig_path)
+            gradcam_result = generate_foliar_gradcam_overlay(orig_path)
+            return {
+                "mode": "image_only_screening",
+                "target": "foliar",
+                "original_filename": Path(file.filename).name,
+                "width": validated_image.width,
+                "height": validated_image.height,
+                "preprocessing": {
+                    "segmentation_status": "skipped_natural_leaf_color_preserved",
+                },
+                "visual_analysis": visual_analysis,
+                "cnn_soil_classification": None,
+                "foliar_npk_classification": foliar_result,
+                "previews": {
+                    "corrected_data_url": None,
+                    "segmented_data_url": None,
+                    "gradcam_data_url": _b64_png(gradcam_result.get("png_bytes")),
+                },
+                "scientific_note": (
+                    "Foliar NPK CNN inspects natural leaf chlorosis (N), anthocyanin purpling (P), "
+                    "and marginal scorching (K) without Gray-World white balancing. Confirm exact "
+                    "soil nutrient quantities (mg/kg) with a Soil Health Card or lab test before heavy dosing."
+                ),
+            }
+
         proc_path = tmp / "processed.png"
         corr_path = tmp / "corrected.png"
         seg_path = tmp / "segmented.png"
         mask_path = tmp / "mask.png"
 
-        orig_path.write_bytes(image_bytes)
         prep = preprocess_soil_image(
             validated_image,
             proc_path,
@@ -240,23 +282,19 @@ async def screen_soil_image_only(
             segmented_path=seg_path,
             mask_path=mask_path,
         )
-        visual_analysis = analyze_soil_visuals(orig_path)
         cnn_result = predict_soil_cnn(orig_path)
         gradcam_result = generate_gradcam_overlay(orig_path)
 
-        def _b64_png(png_data: bytes | None) -> str | None:
-            if not png_data:
-                return None
-            return "data:image/png;base64," + base64.b64encode(png_data).decode("ascii")
-
         return {
             "mode": "image_only_screening",
+            "target": "soil",
             "original_filename": Path(file.filename).name,
             "width": validated_image.width,
             "height": validated_image.height,
             "preprocessing": prep,
             "visual_analysis": visual_analysis,
             "cnn_soil_classification": cnn_result,
+            "foliar_npk_classification": None,
             "previews": {
                 "corrected_data_url": _b64_png(corr_path.read_bytes() if corr_path.is_file() else None),
                 "segmented_data_url": _b64_png(seg_path.read_bytes() if seg_path.is_file() else None),
@@ -309,6 +347,7 @@ def get_full_soil_assessment(record_id: int, user: CurrentUser, db: Session = De
         "visual_analysis": fusion["visual_analysis"],
         "rule_based_advisory": fusion["rule_based_advisory"],
         "ml_npk_prediction": fusion["ml_npk_prediction"],
+        "ml_soil_fertility": fusion["ml_soil_fertility"],
         "cnn_soil_classification": fusion["cnn_soil_classification"],
         "cross_modal_notes": fusion["cross_modal_notes"],
         "fusion_mode": fusion["fusion_mode"],

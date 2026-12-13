@@ -299,6 +299,16 @@ export default function SettingsPage() {
               <dd className="font-semibold text-slate-800">0 – 100 Multi-Parameter Model</dd>
             </div>
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
+              <dt className="font-medium text-slate-500">Soil Fertility ML + SHAP</dt>
+              <dd className={`font-semibold ${mlStatus?.soil_fertility_classifier?.available ? "text-emerald-700" : "text-amber-700"}`}>
+                {mlStatus?.soil_fertility_classifier
+                  ? mlStatus.soil_fertility_classifier.available
+                    ? `Trained (${mlStatus.soil_fertility_classifier.algorithm} v${mlStatus.soil_fertility_classifier.model_version})`
+                    : mlStatus.soil_fertility_classifier.status
+                  : "Checking..."}
+              </dd>
+            </div>
+            <div className="flex justify-between items-center py-2 border-b border-slate-100">
               <dt className="font-medium text-slate-500">NPK ML Classifier</dt>
               <dd className={`font-semibold ${mlStatus?.available ? "text-emerald-700" : "text-amber-700"}`}>
                 {mlStatus ? mlStatus.status : "Checking..."}
@@ -317,6 +327,16 @@ export default function SettingsPage() {
                   ? mlStatus.cnn_soil_classifier.available
                     ? `Trained (${mlStatus.cnn_soil_classifier.backbone || "resnet18"} v${mlStatus.cnn_soil_classifier.model_version})`
                     : mlStatus.cnn_soil_classifier.status
+                  : "Checking..."}
+              </dd>
+            </div>
+            <div className="flex justify-between items-center py-2 border-b border-slate-100">
+              <dt className="font-medium text-slate-500">Foliar NPK CNN Classifier</dt>
+              <dd className={`font-semibold ${mlStatus?.foliar_npk_classifier?.available ? "text-emerald-700" : "text-amber-700"}`}>
+                {mlStatus?.foliar_npk_classifier
+                  ? mlStatus.foliar_npk_classifier.available
+                    ? `Trained (${mlStatus.foliar_npk_classifier.backbone || "resnet18"} v${mlStatus.foliar_npk_classifier.model_version})`
+                    : mlStatus.foliar_npk_classifier.status
                   : "Checking..."}
               </dd>
             </div>

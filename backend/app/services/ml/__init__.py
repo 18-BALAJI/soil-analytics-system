@@ -1,3 +1,12 @@
+from backend.app.services.ml.cnn_foliar_classifier import (
+    FOLIAR_ARTIFACTS_DIR,
+    FOLIAR_CLASSES,
+    FOLIAR_NOT_TRAINED_STATUS,
+    generate_foliar_gradcam_overlay,
+    get_foliar_cnn_status,
+    predict_foliar_cnn,
+    train_foliar_cnn_classifier,
+)
 from backend.app.services.ml.cnn_soil_classifier import (
     CNN_ARTIFACTS_DIR,
     CNN_NOT_TRAINED_STATUS,
@@ -9,6 +18,7 @@ from backend.app.services.ml.cnn_soil_classifier import (
 )
 from backend.app.services.ml.explainability import (
     explain_npk_prediction,
+    explain_soil_fertility,
     generate_soil_saliency_heatmap,
 )
 from backend.app.services.ml.fusion import run_multimodal_fusion
@@ -22,24 +32,48 @@ from backend.app.services.ml.npk_classifier import (
     predict_npk_deficiency,
     train_npk_models,
 )
+from backend.app.services.ml.soil_fertility_classifier import (
+    FERTILITY_ARTIFACTS_DIR,
+    FERTILITY_CLASSES,
+    FERTILITY_FEATURES,
+    FERTILITY_NOT_TRAINED_STATUS,
+    get_fertility_status,
+    predict_soil_fertility,
+    train_soil_fertility_model,
+)
 
 __all__ = [
     "ARTIFACTS_DIR",
     "CNN_ARTIFACTS_DIR",
     "CNN_NOT_TRAINED_STATUS",
+    "FOLIAR_ARTIFACTS_DIR",
+    "FOLIAR_CLASSES",
+    "FOLIAR_NOT_TRAINED_STATUS",
+    "FERTILITY_ARTIFACTS_DIR",
+    "FERTILITY_CLASSES",
+    "FERTILITY_FEATURES",
+    "FERTILITY_NOT_TRAINED_STATUS",
     "FEATURE_COLUMNS",
     "NPK_CLASSES",
     "NOT_TRAINED_STATUS",
     "PSD_CLASSES",
     "TARGET_COLUMNS",
     "get_ml_status",
+    "get_fertility_status",
     "get_cnn_status",
+    "get_foliar_cnn_status",
     "predict_npk_deficiency",
+    "predict_soil_fertility",
     "predict_soil_cnn",
+    "predict_foliar_cnn",
     "train_npk_models",
+    "train_soil_fertility_model",
     "train_cnn_soil_classifier",
+    "train_foliar_cnn_classifier",
     "explain_npk_prediction",
+    "explain_soil_fertility",
     "generate_gradcam_overlay",
+    "generate_foliar_gradcam_overlay",
     "generate_soil_saliency_heatmap",
     "run_multimodal_fusion",
 ]

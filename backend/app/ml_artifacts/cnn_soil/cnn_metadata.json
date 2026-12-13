@@ -3,10 +3,10 @@
   "status": "TRAINED",
   "model_version": "1.0.0",
   "backbone": "resnet18",
-  "trained_at": "2026-12-06T11:21:01.481887+00:00",
+  "trained_at": "2026-12-13T04:25:04.357644+00:00",
   "random_seed": 42,
-  "epochs": 8,
-  "dataset_source": "Zenodo 14725633 (Close range soil images + PSD CSVs)",
+  "epochs": 15,
+  "dataset_source": "Multi-Source ISO 14688 Soil Benchmark (Zenodo 14725633 + Zenodo 13322242 INSA + Zenodo 20404766)",
   "dataset_doi": "10.5281/zenodo.14725633",
   "dataset_license": "CC-BY-4.0",
   "classes": [
@@ -15,30 +15,30 @@
     "Coarse-Grained (Gravelly)"
   ],
   "split_counts": {
-    "train": 91,
-    "validation": 21,
-    "test": 23
+    "train": 310,
+    "validation": 49,
+    "test": 53
   },
-  "best_validation_macro_f1": 0.6296,
+  "best_validation_macro_f1": 0.9632,
   "dummy_baseline": {
-    "macro_f1": 0.2286,
+    "macro_f1": 0.1759,
     "balanced_accuracy": 0.3333
   },
   "test_metrics": {
-    "macro_f1": 0.5686,
-    "balanced_accuracy": 0.6667,
+    "macro_f1": 0.8837,
+    "balanced_accuracy": 0.882,
     "classification_report": {
       "Fine-Grained (Silt/Clay)": {
-        "precision": 0.0,
-        "recall": 0.0,
-        "f1-score": 0.0,
-        "support": 5.0
+        "precision": 0.875,
+        "recall": 0.7368421052631579,
+        "f1-score": 0.8,
+        "support": 19.0
       },
       "Medium-Grained (Sand/Loam)": {
-        "precision": 0.5454545454545454,
-        "recall": 1.0,
-        "f1-score": 0.7058823529411765,
-        "support": 6.0
+        "precision": 0.8,
+        "recall": 0.9090909090909091,
+        "f1-score": 0.851063829787234,
+        "support": 22.0
       },
       "Coarse-Grained (Gravelly)": {
         "precision": 1.0,
@@ -46,18 +46,18 @@
         "f1-score": 1.0,
         "support": 12.0
       },
-      "accuracy": 0.782608695652174,
+      "accuracy": 0.8679245283018868,
       "macro avg": {
-        "precision": 0.5151515151515151,
-        "recall": 0.6666666666666666,
-        "f1-score": 0.5686274509803922,
-        "support": 23.0
+        "precision": 0.8916666666666666,
+        "recall": 0.8819776714513555,
+        "f1-score": 0.8836879432624114,
+        "support": 53.0
       },
       "weighted avg": {
-        "precision": 0.6640316205533597,
-        "recall": 0.782608695652174,
-        "f1-score": 0.7058823529411764,
-        "support": 23.0
+        "precision": 0.8721698113207548,
+        "recall": 0.8679245283018868,
+        "f1-score": 0.8664793255720594,
+        "support": 53.0
       }
     },
     "confusion_matrix": {
@@ -68,13 +68,13 @@
       ],
       "matrix": [
         [
-          0,
+          14,
           5,
           0
         ],
         [
-          0,
-          6,
+          2,
+          20,
           0
         ],
         [

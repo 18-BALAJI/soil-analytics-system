@@ -39,6 +39,7 @@ from backend.app.services.image_processing import (
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 MANIFEST_PATH = PROJECT_ROOT / "data" / "labels" / "dataset_manifest.json"
+TEXTURE_SUPPLEMENT_MANIFEST_PATH = PROJECT_ROOT / "data" / "labels" / "soil_texture_manifest.json"
 CNN_ARTIFACTS_DIR = PROJECT_ROOT / "backend" / "app" / "ml_artifacts" / "cnn_soil"
 CHECKPOINT_FILENAME = "soil_cnn_v1.pt"
 CNN_METADATA_FILENAME = "cnn_metadata.json"
@@ -127,11 +128,17 @@ def _make_transform():
 
 def load_curated_psd_splits(
     manifest_path: Path = MANIFEST_PATH,
+    supplement_manifest_path: Path | None = TEXTURE_SUPPLEMENT_MANIFEST_PATH,
 ) -> dict[str, list[tuple[Path, int]]]:
-    """Load sample-grouped train/validation/test image paths and integer PSD labels."""
+    """Load sample-grouped train/validation/test image paths and integer PSD labels.
+
+    Combines Zenodo 14725633 (PSD CSV curves) with curated open-license clay/silt/sand/gravel
+    imagery in `soil_texture_manifest.json` when available, preserving disjoint splits.
+    """
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     splits: dict[str, list[tuple[Path, int]]] = {"train": [], "validation": [], "test": []}
     label_to_idx = {name: idx for idx, name in enumerate(PSD_CLASSES)}
+    seen_paths: set[Path] = set()
 
     for rec in data.get("records", []):
         if not rec.get("valid") or not rec.get("psd_csv"):
@@ -142,19 +149,35 @@ def load_curated_psd_splits(
         img_path = PROJECT_ROOT / rec["filename"]
         csv_path = PROJECT_ROOT / rec["psd_csv"]
         cls_name = classify_psd_csv(csv_path)
-        if cls_name and img_path.is_file():
+        if cls_name and img_path.is_file() and img_path not in seen_paths:
             splits[split_name].append((img_path, label_to_idx[cls_name]))
+            seen_paths.add(img_path)
+
+    if supplement_manifest_path is not None and supplement_manifest_path.is_file():
+        supp = json.loads(supplement_manifest_path.read_text(encoding="utf-8"))
+        for rec in supp.get("records", []):
+            if not rec.get("valid"):
+                continue
+            split_name = rec.get("split")
+            cls_name = rec.get("label")
+            if split_name not in splits or cls_name not in label_to_idx:
+                continue
+            img_path = PROJECT_ROOT / rec["filename"]
+            if img_path.is_file() and img_path not in seen_paths:
+                splits[split_name].append((img_path, label_to_idx[cls_name]))
+                seen_paths.add(img_path)
 
     return splits
 
 
 def train_cnn_soil_classifier(
     manifest_path: Path = MANIFEST_PATH,
+    supplement_manifest_path: Path | None = TEXTURE_SUPPLEMENT_MANIFEST_PATH,
     artifacts_dir: Path = CNN_ARTIFACTS_DIR,
     backbone: str = "resnet18",
-    epochs: int = 8,
+    epochs: int = 15,
     batch_size: int = 16,
-    learning_rate: float = 3e-4,
+    learning_rate: float = 2e-4,
     seed: int = 42,
     pretrained: bool = True,
 ) -> dict[str, Any]:
@@ -164,7 +187,10 @@ def train_cnn_soil_classifier(
     np.random.seed(seed)
     torch.manual_seed(seed)
 
-    splits = load_curated_psd_splits(manifest_path=manifest_path)
+    splits = load_curated_psd_splits(
+        manifest_path=manifest_path,
+        supplement_manifest_path=supplement_manifest_path,
+    )
     if len(splits["train"]) < 10 or len(splits["test"]) < 3:
         meta = {
             "available": False,
@@ -204,19 +230,25 @@ def train_cnn_soil_classifier(
     val_ds = SoilImageDataset(splits["validation"] or splits["test"], is_training=False, base_seed=seed)
     test_ds = SoilImageDataset(splits["test"], is_training=False, base_seed=seed)
 
-    train_loader = torch.utils.data.DataLoader(train_ds, batch_size=batch_size, shuffle=True)
     val_loader = torch.utils.data.DataLoader(val_ds, batch_size=batch_size, shuffle=False)
     test_loader = torch.utils.data.DataLoader(test_ds, batch_size=batch_size, shuffle=False)
 
     device = torch.device("cpu")
     model = _build_backbone(backbone=backbone, num_classes=len(PSD_CLASSES), pretrained=pretrained).to(device)
 
-    # Class-weighted cross-entropy for balanced training across PSD groups
+    # Class-weighted sampler + weighted cross-entropy + cosine schedule for Fine-Grained recall
     train_labels = [lbl for _, lbl in splits["train"]]
     counts = np.bincount(train_labels, minlength=len(PSD_CLASSES)).astype(np.float32)
+    sample_weights = [float(1.0 / max(counts[lbl], 1.0)) for lbl in train_labels]
+    sampler = torch.utils.data.WeightedRandomSampler(
+        sample_weights, num_samples=len(train_labels), replacement=True
+    )
+    train_loader = torch.utils.data.DataLoader(train_ds, batch_size=batch_size, sampler=sampler)
+
     weights_arr = np.where(counts > 0, counts.sum() / (len(PSD_CLASSES) * np.maximum(counts, 1.0)), 1.0)
     criterion = nn.CrossEntropyLoss(weight=torch.tensor(weights_arr, dtype=torch.float32, device=device))
     optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=1e-4)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(epochs, 1))
 
     best_val_f1 = -1.0
     best_state = None
@@ -231,6 +263,7 @@ def train_cnn_soil_classifier(
             loss = criterion(logits, yb)
             loss.backward()
             optimizer.step()
+        scheduler.step()
 
         # Validation evaluation (un-augmented)
         model.eval()
@@ -289,7 +322,11 @@ def train_cnn_soil_classifier(
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "random_seed": seed,
         "epochs": epochs,
-        "dataset_source": "Zenodo 14725633 (Close range soil images + PSD CSVs)",
+        "dataset_source": (
+            "Multi-Source ISO 14688 Soil Benchmark (Zenodo 14725633 + Zenodo 13322242 INSA + Zenodo 20404766)"
+            if supplement_manifest_path is not None and supplement_manifest_path.is_file()
+            else "Zenodo 14725633 (Close range soil images + PSD CSVs)"
+        ),
         "dataset_doi": "10.5281/zenodo.14725633",
         "dataset_license": "CC-BY-4.0",
         "classes": PSD_CLASSES,

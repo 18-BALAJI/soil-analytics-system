@@ -1,3 +1,4 @@
+import json
 from io import BytesIO
 from pathlib import Path
 from secrets import token_hex
@@ -11,14 +12,25 @@ from backend.app.main import app
 from backend.app.models import SoilImage, SoilRecord, User
 from backend.app.services.ml import (
     CNN_NOT_TRAINED_STATUS,
+    FERTILITY_CLASSES,
+    FERTILITY_FEATURES,
+    FOLIAR_CLASSES,
+    FOLIAR_NOT_TRAINED_STATUS,
     NOT_TRAINED_STATUS,
     PSD_CLASSES,
+    explain_soil_fertility,
+    generate_foliar_gradcam_overlay,
     generate_gradcam_overlay,
     get_cnn_status,
+    get_fertility_status,
+    get_foliar_cnn_status,
+    predict_foliar_cnn,
     predict_soil_cnn,
+    predict_soil_fertility,
     run_multimodal_fusion,
 )
-from backend.app.services.ml.cnn_soil_classifier import classify_psd_csv
+from backend.app.services.ml.cnn_foliar_classifier import FOLIAR_MANIFEST_PATH, load_foliar_splits
+from backend.app.services.ml.cnn_soil_classifier import TEXTURE_SUPPLEMENT_MANIFEST_PATH, classify_psd_csv
 from backend.app.services.storage import get_storage_status, mirror_to_cloud_if_configured
 
 
@@ -234,6 +246,63 @@ def test_ml_status_and_cnn_gradcam_api(monkeypatch):
             db.close()
 
 
+def test_soil_fertility_model_and_shap_tree_explainer():
+    f_status = get_fertility_status()
+    assert f_status["available"] is True
+    assert f_status["status"] == "TRAINED"
+    assert f_status["algorithm"] == "HistGradientBoostingClassifier"
+    assert f_status["classes"] == FERTILITY_CLASSES
+
+    sample = {
+        "nitrogen": 140.0,
+        "phosphorus": 38.0,
+        "potassium": 210.0,
+        "ph": 7.1,
+        "organic_matter": 1.6,
+        "moisture": 22.0,
+    }
+    pred = predict_soil_fertility(sample)
+    assert pred["available"] is True
+    assert pred["prediction"] in FERTILITY_CLASSES
+    assert abs(sum(pred["probabilities"].values()) - 1.0) < 0.02
+
+    exp = explain_soil_fertility(sample)
+    assert exp["available"] is True
+    assert exp["method"] == "shap_tree_explainer"
+    assert exp["shap_version"]
+    assert set(exp["explanation"]["shap_values"].keys()) == set(FERTILITY_FEATURES)
+    assert any(abs(v) > 0 for v in exp["explanation"]["shap_values"].values())
+
+    client = TestClient(app)
+    status_body = client.get("/api/ml/status").json()
+    assert status_body["soil_fertility_classifier"]["available"] is True
+    assert status_body["available"] is False  # Per-nutrient NPK thresholds intentionally remain conservative
+
+    fert_res = client.post("/api/ml/fertility/predict", json=sample)
+    assert fert_res.status_code == 200
+    assert fert_res.json()["prediction"] in FERTILITY_CLASSES
+
+    explain_res = client.post("/api/ml/explain", json=sample)
+    assert explain_res.status_code == 200
+    exp_body = explain_res.json()
+    assert exp_body["available"] is True
+    assert exp_body["method"] == "shap_tree_explainer"
+    assert exp_body["soil_fertility_explanation"]["predicted_class"] in FERTILITY_CLASSES
+
+
+def test_soil_texture_supplement_manifest_and_fine_grained_recall():
+    assert TEXTURE_SUPPLEMENT_MANIFEST_PATH.is_file()
+    supp = json.loads(TEXTURE_SUPPLEMENT_MANIFEST_PATH.read_text(encoding="utf-8"))
+    assert supp["total_images"] >= 200
+    assert supp["class_counts"].get("Fine-Grained (Silt/Clay)", 0) >= 100
+
+    cnn_status = get_cnn_status()
+    assert cnn_status["available"] is True
+    fine_report = cnn_status["test_metrics"]["classification_report"]["Fine-Grained (Silt/Clay)"]
+    assert fine_report["support"] >= 15
+    assert fine_report["recall"] >= 0.5
+
+
 def test_multilingual_advisory_speak_all_16_languages():
     client = TestClient(app)
     expected_codes = {
@@ -273,3 +342,170 @@ def test_multilingual_advisory_speak_all_16_languages():
         assert len(body["text"]) > 25
 
     assert client.post("/api/assessments/image-screen").status_code == 401
+
+
+def test_foliar_manifest_and_splits_integrity():
+    assert FOLIAR_MANIFEST_PATH.is_file()
+    manifest = json.loads(FOLIAR_MANIFEST_PATH.read_text(encoding="utf-8"))
+    assert manifest["total_images"] >= 400
+    assert set(manifest["class_counts"].keys()) == set(FOLIAR_CLASSES)
+
+    split_hashes: dict[str, set[str]] = {"train": set(), "validation": set(), "test": set()}
+    for rec in manifest["records"]:
+        if not rec.get("valid"):
+            continue
+        split_hashes[rec["split"]].add(rec["sha256"])
+
+    assert split_hashes["train"].isdisjoint(split_hashes["validation"])
+    assert split_hashes["train"].isdisjoint(split_hashes["test"])
+    assert split_hashes["validation"].isdisjoint(split_hashes["test"])
+
+    splits = load_foliar_splits()
+    assert len(splits["train"]) >= 250
+    assert len(splits["validation"]) >= 50
+    assert len(splits["test"]) >= 50
+
+
+def test_foliar_cnn_untrained_fallback(tmp_path: Path):
+    status = get_foliar_cnn_status(artifacts_dir=tmp_path)
+    assert status["available"] is False
+    assert status["status"] == FOLIAR_NOT_TRAINED_STATUS
+
+    dummy_leaf = tmp_path / "leaf.jpg"
+    Image.new("RGB", (180, 180), (48, 128, 52)).save(dummy_leaf, format="JPEG")
+    pred = predict_foliar_cnn(dummy_leaf, artifacts_dir=tmp_path)
+    assert pred["available"] is False
+    assert pred["status"] == FOLIAR_NOT_TRAINED_STATUS
+
+    cam = generate_foliar_gradcam_overlay(dummy_leaf, artifacts_dir=tmp_path)
+    assert cam["available"] is False
+    assert cam["method"] == "unavailable"
+
+
+def test_foliar_cnn_prediction_gradcam_and_api(monkeypatch):
+    sent_codes: list[tuple[str, str]] = []
+    monkeypatch.setattr(auth_api, "deliver_otp", lambda identifier, kind, code, purpose: sent_codes.append((purpose, code)))
+
+    status = get_foliar_cnn_status()
+    assert status["available"] is True
+    assert status["status"] == "TRAINED"
+    assert status["classes"] == FOLIAR_CLASSES
+
+    splits = load_foliar_splits()
+    sample_leaf_path, _ = splits["test"][0]
+    pred = predict_foliar_cnn(sample_leaf_path)
+    assert pred["available"] is True
+    assert pred["prediction"] in FOLIAR_CLASSES
+    assert pred["agronomic_guidance"] is not None
+    assert abs(sum(pred["probabilities"].values()) - 1.0) < 0.02
+
+    cam = generate_foliar_gradcam_overlay(sample_leaf_path)
+    assert cam["available"] is True
+    assert cam["method"] == "pytorch_grad_cam"
+    assert cam["png_bytes"] is not None
+    with Image.open(BytesIO(cam["png_bytes"])) as cam_img:
+        assert cam_img.format == "PNG"
+        assert cam_img.size == (224, 224)
+
+    client = TestClient(app)
+    ml_status_res = client.get("/api/ml/status")
+    assert ml_status_res.status_code == 200
+    assert ml_status_res.json()["foliar_npk_classifier"]["available"] is True
+
+    suffix = token_hex(4)
+    email = f"foliar-{suffix}@example.com"
+    try:
+        reg = client.post(
+            "/api/auth/register",
+            headers=_headers(client),
+            json={"full_name": "Foliar Test", "email": email, "password": "Soil-Foliar-99!", "terms_accepted": True},
+        )
+        assert reg.status_code == 202
+        client.post(
+            "/api/auth/verify-otp",
+            headers=_headers(client),
+            json={"identifier": email, "code": sent_codes[-1][1], "purpose": "register"},
+        ).raise_for_status()
+
+        leaf_bytes = sample_leaf_path.read_bytes()
+        screen_res = client.post(
+            "/api/assessments/image-screen",
+            headers=_headers(client, True),
+            data={"target": "foliar"},
+            files={"file": (sample_leaf_path.name, BytesIO(leaf_bytes), "image/jpeg")},
+        )
+        assert screen_res.status_code == 200
+        body = screen_res.json()
+        assert body["target"] == "foliar"
+        assert body["cnn_soil_classification"] is None
+        assert body["foliar_npk_classification"]["available"] is True
+        assert body["foliar_npk_classification"]["prediction"] in FOLIAR_CLASSES
+        assert body["foliar_npk_classification"]["agronomic_guidance"]["recommended_action"]
+        assert body["previews"]["corrected_data_url"] is None
+        assert body["previews"]["gradcam_data_url"].startswith("data:image/png;base64,")
+    finally:
+        db = SessionLocal()
+        try:
+            user = db.query(User).filter(User.normalized_email == email).one_or_none()
+            if user is not None:
+                db.delete(user)
+                db.commit()
+        finally:
+            db.close()
+
+
+def test_soil_fertility_model_and_shap_tree_explainer():
+    f_status = get_fertility_status()
+    assert f_status["available"] is True
+    assert f_status["status"] == "TRAINED"
+    assert f_status["algorithm"] == "HistGradientBoostingClassifier"
+    assert f_status["classes"] == FERTILITY_CLASSES
+
+    sample = {
+        "nitrogen": 140.0,
+        "phosphorus": 38.0,
+        "potassium": 210.0,
+        "ph": 7.1,
+        "organic_matter": 1.6,
+        "moisture": 22.0,
+    }
+    pred = predict_soil_fertility(sample)
+    assert pred["available"] is True
+    assert pred["prediction"] in FERTILITY_CLASSES
+    assert abs(sum(pred["probabilities"].values()) - 1.0) < 0.02
+
+    exp = explain_soil_fertility(sample)
+    assert exp["available"] is True
+    assert exp["method"] == "shap_tree_explainer"
+    assert exp["shap_version"]
+    assert set(exp["explanation"]["shap_values"].keys()) == set(FERTILITY_FEATURES)
+    assert any(abs(v) > 0 for v in exp["explanation"]["shap_values"].values())
+
+    client = TestClient(app)
+    status_body = client.get("/api/ml/status").json()
+    assert status_body["soil_fertility_classifier"]["available"] is True
+    assert status_body["available"] is False  # Per-nutrient NPK thresholds intentionally remain conservative
+
+    fert_res = client.post("/api/ml/fertility/predict", json=sample)
+    assert fert_res.status_code == 200
+    assert fert_res.json()["prediction"] in FERTILITY_CLASSES
+
+    explain_res = client.post("/api/ml/explain", json=sample)
+    assert explain_res.status_code == 200
+    exp_body = explain_res.json()
+    assert exp_body["available"] is True
+    assert exp_body["method"] == "shap_tree_explainer"
+    assert exp_body["soil_fertility_explanation"]["predicted_class"] in FERTILITY_CLASSES
+
+
+def test_soil_texture_supplement_manifest_and_fine_grained_recall():
+    assert TEXTURE_SUPPLEMENT_MANIFEST_PATH.is_file()
+    supp = json.loads(TEXTURE_SUPPLEMENT_MANIFEST_PATH.read_text(encoding="utf-8"))
+    assert supp["total_images"] >= 200
+    assert supp["class_counts"].get("Fine-Grained (Silt/Clay)", 0) >= 100
+
+    cnn_status = get_cnn_status()
+    assert cnn_status["available"] is True
+    fine_report = cnn_status["test_metrics"]["classification_report"]["Fine-Grained (Silt/Clay)"]
+    assert fine_report["support"] >= 15
+    assert fine_report["recall"] >= 0.5

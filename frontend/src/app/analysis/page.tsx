@@ -27,6 +27,7 @@ import CameraCapture from "../components/CameraCapture";
 import {
   FullAssessmentResult,
   ImageScreenResult,
+  MlExplanationResponse,
   MlModelStatus,
   MlPredictionResponse,
   SoilAdvisory,
@@ -115,6 +116,7 @@ export default function AnalysisPage() {
   const [shcText, setShcText] = useState("");
   const [shcNotice, setShcNotice] = useState("");
   const [screeningPhoto, setScreeningPhoto] = useState(false);
+  const [photoScreenTarget, setPhotoScreenTarget] = useState<"soil" | "foliar">("soil");
   const [photoScreenResult, setPhotoScreenResult] = useState<ImageScreenResult | null>(null);
 
   // Live AI diagnostic preview state (Rule-based vs ML Classifier kept strictly separate)
@@ -122,6 +124,7 @@ export default function AnalysisPage() {
   const [liveAdvisory, setLiveAdvisory] = useState<SoilAdvisory | null>(null);
   const [mlStatus, setMlStatus] = useState<MlModelStatus | null>(null);
   const [mlPrediction, setMlPrediction] = useState<MlPredictionResponse | null>(null);
+  const [mlExplanation, setMlExplanation] = useState<MlExplanationResponse | null>(null);
   const [evaluating, setEvaluating] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [voiceNote, setVoiceNote] = useState("");
@@ -193,10 +196,19 @@ export default function AnalysisPage() {
             organic_matter: om,
             moisture: m,
           }),
+          mlApi.explain({
+            nitrogen: n,
+            phosphorus: p,
+            potassium: k,
+            ph: ph,
+            organic_matter: om,
+            moisture: m,
+          }),
         ])
-          .then(([ruleRes, mlRes]) => {
+          .then(([ruleRes, mlRes, expRes]) => {
             if (ruleRes.status === "fulfilled") setLiveAdvisory(ruleRes.value);
             if (mlRes.status === "fulfilled") setMlPrediction(mlRes.value);
+            if (expRes.status === "fulfilled") setMlExplanation(expRes.value);
           })
           .finally(() => {
             setEvaluating(false);
@@ -208,6 +220,7 @@ export default function AnalysisPage() {
       const clearTimer = setTimeout(() => {
         setLiveAdvisory(null);
         setMlPrediction(null);
+        setMlExplanation(null);
       }, 0);
       return () => clearTimeout(clearTimer);
     }
@@ -257,18 +270,22 @@ export default function AnalysisPage() {
 
   async function runPhotoOnlyScreening() {
     if (!file) {
-      setMessage("Please capture or upload a JPEG/PNG soil photo first.");
+      setMessage(
+        photoScreenTarget === "foliar"
+          ? "Please capture or upload a JPEG/PNG crop leaf photo first."
+          : "Please capture or upload a JPEG/PNG soil photo first.",
+      );
       return;
     }
     setScreeningPhoto(true);
     setMessage("");
     setPhotoScreenResult(null);
     try {
-      const res = await assessmentsApi.screenImage(file);
+      const res = await assessmentsApi.screenImage(file, photoScreenTarget);
       setPhotoScreenResult(res);
     } catch (cause) {
       setMessage(
-        cause instanceof Error ? cause.message : "Photo-only soil screening failed.",
+        cause instanceof Error ? cause.message : "Photo-only screening failed.",
       );
     } finally {
       setScreeningPhoto(false);
@@ -667,10 +684,42 @@ export default function AnalysisPage() {
             <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
               <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2">
                 <Camera size={16} className="text-emerald-600" />
-                Soil Camera / Photo Input
+                {photoScreenTarget === "foliar" ? "Crop Leaf / Foliar Photo Input" : "Soil Camera / Photo Input"}
               </h3>
-              <p className="mt-1 text-xs text-slate-500">
-                No NPK lab numbers required. Snap or upload a soil photo to run ResNet-18 physical grading, GrabCut foreground isolation, and PyTorch Grad-CAM.
+              <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhotoScreenTarget("soil");
+                    setPhotoScreenResult(null);
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 transition-all ${
+                    photoScreenTarget === "soil"
+                      ? "bg-white text-[#174b35] shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Soil Texture (PSD CNN)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhotoScreenTarget("foliar");
+                    setPhotoScreenResult(null);
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 transition-all ${
+                    photoScreenTarget === "foliar"
+                      ? "bg-white text-[#174b35] shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Leaf NPK Deficiency CNN
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-slate-500">
+                {photoScreenTarget === "foliar"
+                  ? "Inspects crop leaf color & symptoms (Healthy vs Nitrogen N, Phosphorus P, or Potassium K deficiency) via ResNet-18 CNN + Grad-CAM without color-balance distortion."
+                  : "No NPK lab numbers required. Snap or upload a soil photo to run ResNet-18 physical grading, GrabCut foreground isolation, and PyTorch Grad-CAM."}
               </p>
 
               {cameraOpen ? (
@@ -756,7 +805,13 @@ export default function AnalysisPage() {
                 className="mt-5 w-full flex items-center justify-center gap-2 rounded-xl bg-[#174b35] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#103c2a] disabled:opacity-50"
               >
                 <Sparkles size={16} />
-                <span>{screeningPhoto ? "Running CNN + Grad-CAM..." : "Analyze Soil Photo Now"}</span>
+                <span>
+                  {screeningPhoto
+                    ? "Running CNN + Grad-CAM..."
+                    : photoScreenTarget === "foliar"
+                      ? "Screen Crop Leaf for NPK Deficiency"
+                      : "Analyze Soil Photo Now"}
+                </span>
               </button>
             </div>
           </div>
@@ -765,58 +820,88 @@ export default function AnalysisPage() {
             <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
               {photoScreenResult ? (
                 <div className="space-y-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                    <div>
-                      <h3 className="text-base font-extrabold text-slate-900">
-                        Visual Physical Soil Screening Result
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        {photoScreenResult.original_filename} · {photoScreenResult.width}×{photoScreenResult.height}
-                      </p>
-                    </div>
-                    <span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-bold text-indigo-800">
-                      {photoScreenResult.cnn_soil_classification.available
-                        ? `${photoScreenResult.cnn_soil_classification.prediction} (${Math.round((photoScreenResult.cnn_soil_classification.confidence || 0) * 100)}%)`
-                        : photoScreenResult.cnn_soil_classification.status}
-                    </span>
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    {photoScreenResult.previews.corrected_data_url && (
-                      <div>
-                        <span className="text-[11px] font-bold text-slate-600 block mb-1">224×224 Color Corrected</span>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={photoScreenResult.previews.corrected_data_url} alt="Corrected soil" className="w-full aspect-square rounded-xl border border-slate-200 object-cover" />
-                      </div>
-                    )}
-                    {photoScreenResult.previews.segmented_data_url && (
-                      <div>
-                        <span className="text-[11px] font-bold text-slate-600 block mb-1">GrabCut Foreground</span>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={photoScreenResult.previews.segmented_data_url} alt="Segmented soil" className="w-full aspect-square rounded-xl border border-slate-200 object-cover bg-slate-50" />
-                      </div>
-                    )}
-                    {photoScreenResult.previews.gradcam_data_url && (
-                      <div>
-                        <span className="text-[11px] font-bold text-indigo-700 block mb-1">PyTorch CNN Grad-CAM</span>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={photoScreenResult.previews.gradcam_data_url} alt="Grad-CAM soil overlay" className="w-full aspect-square rounded-xl border border-indigo-200 object-cover" />
-                      </div>
-                    )}
-                  </div>
-
-                  {photoScreenResult.cnn_soil_classification.probabilities && (
-                    <div className="grid gap-2 sm:grid-cols-3">
-                      {Object.entries(photoScreenResult.cnn_soil_classification.probabilities).map(([cls, prob]) => (
-                        <div key={cls} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs">
-                          <div className="flex justify-between font-bold text-slate-800">
-                            <span className="truncate">{cls}</span>
-                            <span>{Math.round(prob * 100)}%</span>
+                  {(() => {
+                    const activePrediction =
+                      photoScreenResult.target === "foliar"
+                        ? photoScreenResult.foliar_npk_classification
+                        : photoScreenResult.cnn_soil_classification;
+                    return (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                          <div>
+                            <h3 className="text-base font-extrabold text-slate-900">
+                              {photoScreenResult.target === "foliar"
+                                ? "Foliar NPK Nutrient Deficiency Screening"
+                                : "Visual Physical Soil Screening Result"}
+                            </h3>
+                            <p className="text-xs text-slate-500">
+                              {photoScreenResult.original_filename} · {photoScreenResult.width}×{photoScreenResult.height}
+                            </p>
                           </div>
+                          <span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-bold text-indigo-800">
+                            {activePrediction?.available
+                              ? `${activePrediction.prediction} (${Math.round((activePrediction.confidence || 0) * 100)}%)`
+                              : activePrediction?.status || "Unavailable"}
+                          </span>
                         </div>
-                      ))}
-                    </div>
-                  )}
+
+                        <div className="grid gap-3 sm:grid-cols-3">
+                          {photoScreenResult.previews.corrected_data_url && (
+                            <div>
+                              <span className="text-[11px] font-bold text-slate-600 block mb-1">224×224 Color Corrected</span>
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={photoScreenResult.previews.corrected_data_url} alt="Corrected soil" className="w-full aspect-square rounded-xl border border-slate-200 object-cover" />
+                            </div>
+                          )}
+                          {photoScreenResult.previews.segmented_data_url && (
+                            <div>
+                              <span className="text-[11px] font-bold text-slate-600 block mb-1">GrabCut Foreground</span>
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={photoScreenResult.previews.segmented_data_url} alt="Segmented soil" className="w-full aspect-square rounded-xl border border-slate-200 object-cover bg-slate-50" />
+                            </div>
+                          )}
+                          {photoScreenResult.previews.gradcam_data_url && (
+                            <div>
+                              <span className="text-[11px] font-bold text-indigo-700 block mb-1">PyTorch CNN Grad-CAM</span>
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={photoScreenResult.previews.gradcam_data_url} alt="Grad-CAM overlay" className="w-full aspect-square rounded-xl border border-indigo-200 object-cover" />
+                            </div>
+                          )}
+                        </div>
+
+                        {activePrediction?.probabilities && (
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            {Object.entries(activePrediction.probabilities).map(([cls, prob]) => (
+                              <div key={cls} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs">
+                                <div className="flex justify-between font-bold text-slate-800">
+                                  <span className="truncate">{cls}</span>
+                                  <span>{Math.round(prob * 100)}%</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {photoScreenResult.foliar_npk_classification?.agronomic_guidance && (
+                          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-xs space-y-1.5">
+                            <p className="font-bold text-emerald-950">Agronomic Nutrient Diagnosis &amp; Action</p>
+                            <p className="text-emerald-900">
+                              <span className="font-semibold">Symptoms:</span>{" "}
+                              {photoScreenResult.foliar_npk_classification.agronomic_guidance.visual_symptoms}
+                            </p>
+                            <p className="text-emerald-900">
+                              <span className="font-semibold">Likely Status:</span>{" "}
+                              {photoScreenResult.foliar_npk_classification.agronomic_guidance.likely_nutrient_state}
+                            </p>
+                            <p className="text-emerald-950 font-medium">
+                              <span className="font-semibold">Recommended Action:</span>{" "}
+                              {photoScreenResult.foliar_npk_classification.agronomic_guidance.recommended_action}
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   <div className="grid gap-3 sm:grid-cols-3 text-xs">
                     <div className="rounded-xl border border-slate-200 p-3">
@@ -856,9 +941,15 @@ export default function AnalysisPage() {
               ) : (
                 <div className="py-16 text-center">
                   <Camera size={28} className="mx-auto text-slate-300 mb-3" />
-                  <h4 className="font-bold text-slate-800 text-sm">Ready for Camera-Only Physical Soil Screening</h4>
+                  <h4 className="font-bold text-slate-800 text-sm">
+                    {photoScreenTarget === "foliar"
+                      ? "Ready for Crop Leaf NPK Deficiency Screening"
+                      : "Ready for Camera-Only Physical Soil Screening"}
+                  </h4>
                   <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
-                    Upload or snap a close-range soil photo on the left to inspect ResNet-18 PSD particle-size grading, GrabCut isolation, OpenCV surface cues, and Grad-CAM heatmaps.
+                    {photoScreenTarget === "foliar"
+                      ? "Upload or snap a crop leaf photograph on the left to classify Healthy vs Nitrogen (N), Phosphorus (P), or Potassium (K) deficiency with PyTorch Grad-CAM."
+                      : "Upload or snap a close-range soil photo on the left to inspect ResNet-18 PSD particle-size grading, GrabCut isolation, OpenCV surface cues, and Grad-CAM heatmaps."}
                   </p>
                 </div>
               )}
@@ -1506,6 +1597,90 @@ export default function AnalysisPage() {
                 </p>
               </div>
             )}
+
+            {/* Trained ML Soil Fertility Classifier + SHAP TreeExplainer */}
+            <div className="mt-6 border-t border-slate-100 pt-5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Cpu size={16} className="text-emerald-700" />
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    ML Soil Fertility Grade (HistGradientBoosting + SHAP)
+                  </h4>
+                </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    (mlPrediction?.soil_fertility_prediction?.available ?? mlStatus?.soil_fertility_classifier?.available)
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-amber-100 text-amber-800"
+                  }`}
+                >
+                  {(mlPrediction?.soil_fertility_prediction?.available ?? mlStatus?.soil_fertility_classifier?.available)
+                    ? `Trained v${mlPrediction?.soil_fertility_prediction?.model_version || mlStatus?.soil_fertility_classifier?.model_version || "1.0.0"}`
+                    : "Not Trained"}
+                </span>
+              </div>
+
+              {mlPrediction?.soil_fertility_prediction?.available && mlPrediction.soil_fertility_prediction.prediction ? (
+                <div className="mt-3 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 text-xs space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-800">
+                      Predicted Grade:{" "}
+                      <span className="text-emerald-800">{mlPrediction.soil_fertility_prediction.prediction}</span>
+                    </span>
+                    <span className="font-bold text-emerald-700">
+                      {Math.round((mlPrediction.soil_fertility_prediction.confidence || 0) * 100)}% conf.
+                    </span>
+                  </div>
+
+                  {mlPrediction.soil_fertility_prediction.probabilities && (
+                    <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                      {Object.entries(mlPrediction.soil_fertility_prediction.probabilities).map(([cls, prob]) => (
+                        <div key={cls} className="rounded-lg bg-white/80 px-2 py-1 border border-emerald-100 text-center">
+                          <span className="block truncate font-semibold text-slate-600">{cls.replace(" Fertility", "")}</span>
+                          <span className="font-bold text-slate-900">{Math.round(prob * 100)}%</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {mlExplanation?.available && mlExplanation.soil_fertility_explanation && (
+                    <div className="pt-2 border-t border-emerald-100 space-y-1.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
+                        TreeSHAP Feature Attributions (shap v{mlExplanation.shap_version || "0.54"})
+                      </p>
+                      {mlExplanation.soil_fertility_explanation.top_drivers.map((drv) => {
+                        const pct = Math.min(
+                          100,
+                          Math.round((mlExplanation.soil_fertility_explanation?.normalized_importance[drv.feature] || 0) * 100),
+                        );
+                        const positive = drv.shap_value >= 0;
+                        return (
+                          <div key={drv.feature} className="space-y-0.5 text-[11px]">
+                            <div className="flex justify-between font-medium">
+                              <span className="capitalize text-slate-700">{drv.feature.replace("_", " ")}</span>
+                              <span className={positive ? "font-bold text-emerald-700" : "font-bold text-rose-600"}>
+                                {positive ? "+" : ""}
+                                {drv.shap_value.toFixed(3)} log-odds ({pct}%)
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-white overflow-hidden border border-slate-100">
+                              <div
+                                className={`h-full rounded-full ${positive ? "bg-emerald-500" : "bg-rose-400"}`}
+                                style={{ width: `${Math.max(4, pct)}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-2 text-[11px] text-slate-500">
+                  Enter soil N, P, K, pH, and Organic Matter values to compute ML Soil Fertility &amp; SHAP attributions.
+                </p>
+              )}
+            </div>
 
             {/* Strictly Separate ML Gradient-Boosted NPK Classification Panel */}
             <div className="mt-6 border-t border-slate-100 pt-5">

@@ -62,6 +62,45 @@ export interface CnnPredictionResult {
   probabilities?: Record<string, number>;
 }
 
+export interface SoilFertilityStatus {
+  available: boolean;
+  status: string;
+  model_version: string | null;
+  algorithm: string;
+  classes: string[];
+  reason?: string | null;
+  test_metrics?: Record<string, unknown> | null;
+}
+
+export interface SoilFertilityPrediction {
+  available: boolean;
+  status: string;
+  model_version: string | null;
+  algorithm?: string;
+  prediction?: string | null;
+  confidence?: number | null;
+  probabilities?: Record<string, number> | null;
+}
+
+export interface SoilFertilityExplanation {
+  predicted_class: string;
+  predicted_probability: number;
+  base_value_log_odds: number;
+  shap_values: Record<string, number>;
+  normalized_importance: Record<string, number>;
+  top_drivers: Array<{ feature: string; shap_value: number }>;
+}
+
+export interface MlExplanationResponse {
+  available: boolean;
+  status: string;
+  model_version: string | null;
+  method: string;
+  shap_version?: string;
+  soil_fertility_explanation?: SoilFertilityExplanation | null;
+  message: string;
+}
+
 export interface MlModelStatus {
   available: boolean;
   status: string;
@@ -72,7 +111,9 @@ export interface MlModelStatus {
   reason?: string | null;
   trained_at?: string | null;
   dataset_source?: string | null;
+  soil_fertility_classifier?: SoilFertilityStatus;
   cnn_soil_classifier?: CnnSoilStatus;
+  foliar_npk_classifier?: CnnSoilStatus;
   storage?: StorageBackendStatus;
 }
 
@@ -90,6 +131,7 @@ export interface MlPredictionResponse {
     phosphorus_status: MlNutrientPrediction;
     potassium_status: MlNutrientPrediction;
   } | null;
+  soil_fertility_prediction?: SoilFertilityPrediction | null;
   message: string;
 }
 
@@ -429,8 +471,15 @@ export interface FullAssessmentResult {
   cross_modal_notes?: string[];
 }
 
+export interface FoliarGuidance {
+  visual_symptoms: string;
+  likely_nutrient_state: string;
+  recommended_action: string;
+}
+
 export interface ImageScreenResult {
   mode: string;
+  target?: "soil" | "foliar";
   original_filename: string;
   width: number;
   height: number;
@@ -447,7 +496,17 @@ export interface ImageScreenResult {
     prediction?: string;
     confidence?: number;
     probabilities?: Record<string, number>;
-  };
+  } | null;
+  foliar_npk_classification?: {
+    available: boolean;
+    status: string;
+    model_version?: string | null;
+    backbone?: string;
+    prediction?: string;
+    confidence?: number;
+    probabilities?: Record<string, number>;
+    agronomic_guidance?: FoliarGuidance | null;
+  } | null;
   previews: {
     corrected_data_url: string | null;
     segmented_data_url: string | null;
@@ -458,9 +517,10 @@ export interface ImageScreenResult {
 
 export const assessmentsApi = {
   get: (recordId: number) => request<FullAssessmentResult>(`/api/assessments/${recordId}`),
-  screenImage: (file: File) => {
+  screenImage: (file: File, target: "soil" | "foliar" = "soil") => {
     const form = new FormData();
     form.append("file", file);
+    form.append("target", target);
     return request<ImageScreenResult>("/api/assessments/image-screen", {
       method: "POST",
       body: form,
@@ -479,6 +539,19 @@ export const mlApi = {
     moisture: number;
   }) =>
     request<MlPredictionResponse>("/api/ml/nutrient-deficiency/predict", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  explain: (payload: {
+    nitrogen: number;
+    phosphorus: number;
+    potassium: number;
+    ph: number;
+    organic_matter: number;
+    moisture: number;
+  }) =>
+    request<MlExplanationResponse>("/api/ml/explain", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

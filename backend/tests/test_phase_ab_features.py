@@ -133,7 +133,22 @@ def test_sarvam_speak_endpoint_and_regional_scripts():
 
 
 def test_ml_explain_and_saliency_heatmap(tmp_path):
-    # API handles missing trained model gracefully
+    # Isolated untrained directory still handles missing trained model gracefully
+    untrained = explain_npk_prediction(
+        {
+            "nitrogen": 120,
+            "phosphorus": 40,
+            "potassium": 80,
+            "ph": 6.5,
+            "organic_matter": 2.5,
+            "moisture": 22,
+        },
+        artifacts_dir=tmp_path,
+    )
+    assert untrained["available"] is False
+    assert untrained["status"] == NOT_TRAINED_STATUS
+
+    # Production API returns active TreeSHAP attributions for the trained Soil Fertility model
     res = client.post(
         "/api/ml/explain",
         json={
@@ -146,8 +161,15 @@ def test_ml_explain_and_saliency_heatmap(tmp_path):
         },
     )
     assert res.status_code == 200
-    assert res.json()["available"] is False
-    assert res.json()["status"] == NOT_TRAINED_STATUS
+    body = res.json()
+    assert body["available"] is True
+    assert body["method"] == "shap_tree_explainer"
+    assert body["soil_fertility_explanation"]["predicted_class"] in {
+        "Low Fertility",
+        "Medium Fertility",
+        "High Fertility",
+    }
+    assert body["npk_status"] == NOT_TRAINED_STATUS
 
     # Isolated fixture verification for explain_npk_prediction
     rows = []

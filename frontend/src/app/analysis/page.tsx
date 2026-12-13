@@ -26,6 +26,7 @@ import DashboardLayout from "../components/DashboardLayout";
 import CameraCapture from "../components/CameraCapture";
 import {
   FullAssessmentResult,
+  ImageScreenResult,
   MlModelStatus,
   MlPredictionResponse,
   SoilAdvisory,
@@ -36,6 +37,7 @@ import {
   soilRecordsApi,
 } from "../lib/api";
 import { LANGUAGE_NAMES, useI18n } from "../lib/i18n";
+import { parseSoilHealthCardText } from "../lib/shcParser";
 
 const presets = [
   {
@@ -108,6 +110,12 @@ export default function AnalysisPage() {
   const [message, setMessage] = useState("");
   const [successRecordId, setSuccessRecordId] = useState<number | null>(null);
   const [savedFusion, setSavedFusion] = useState<FullAssessmentResult | null>(null);
+  const [diagnosticMode, setDiagnosticMode] = useState<"full" | "photo_only">("full");
+  const [shcOpen, setShcOpen] = useState(false);
+  const [shcText, setShcText] = useState("");
+  const [shcNotice, setShcNotice] = useState("");
+  const [screeningPhoto, setScreeningPhoto] = useState(false);
+  const [photoScreenResult, setPhotoScreenResult] = useState<ImageScreenResult | null>(null);
 
   // Live AI diagnostic preview state (Rule-based vs ML Classifier kept strictly separate)
   const { lang, t } = useI18n();
@@ -208,6 +216,7 @@ export default function AnalysisPage() {
   function handleFileSelection(selected?: File) {
     if (!selected) return;
     setMessage("");
+    setPhotoScreenResult(null);
     if (!["image/jpeg", "image/png"].includes(selected.type)) {
       setMessage("Please select a JPEG or PNG image.");
       return;
@@ -220,6 +229,50 @@ export default function AnalysisPage() {
     setFile(selected);
     setPreview(URL.createObjectURL(selected));
     setCameraOpen(false);
+  }
+
+  function applySoilCardText(raw: string) {
+    const parsed = parseSoilHealthCardText(raw);
+    if (parsed.extractedFields.length === 0) {
+      setMessage("Could not recognize soil metrics in that text. Check labels like Sample ID, N, P, K, pH, OC/OM, and Moisture.");
+      return;
+    }
+    setValues((prev) => ({
+      ...prev,
+      sample_code: parsed.sample_code ?? (prev.sample_code || generatePresetCode("SHC")),
+      farm_field: parsed.farm_field ?? prev.farm_field,
+      nitrogen: parsed.nitrogen ?? prev.nitrogen,
+      phosphorus: parsed.phosphorus ?? prev.phosphorus,
+      potassium: parsed.potassium ?? prev.potassium,
+      ph: parsed.ph ?? prev.ph,
+      organic_matter: parsed.organic_matter ?? prev.organic_matter,
+      moisture: parsed.moisture ?? prev.moisture,
+    }));
+    const convSuffix = parsed.conversionsApplied.length > 0 ? ` (${parsed.conversionsApplied.join("; ")})` : "";
+    setShcNotice(`Auto-filled ${parsed.extractedFields.join(", ")}${convSuffix}.`);
+    setErrors({});
+    setMessage("");
+    setShcOpen(false);
+  }
+
+  async function runPhotoOnlyScreening() {
+    if (!file) {
+      setMessage("Please capture or upload a JPEG/PNG soil photo first.");
+      return;
+    }
+    setScreeningPhoto(true);
+    setMessage("");
+    setPhotoScreenResult(null);
+    try {
+      const res = await assessmentsApi.screenImage(file);
+      setPhotoScreenResult(res);
+    } catch (cause) {
+      setMessage(
+        cause instanceof Error ? cause.message : "Photo-only soil screening failed.",
+      );
+    } finally {
+      setScreeningPhoto(false);
+    }
   }
 
   function applyPreset(presetValues: typeof initialValues) {
@@ -509,7 +562,311 @@ export default function AnalysisPage() {
         </div>
       )}
 
-      {/* Main Dual-Column Workspace */}
+      {/* Mode Selector: Full Lab + Photo vs Photo-Only CNN Screening */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-2xs">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1 text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => setDiagnosticMode("full")}
+            className={`rounded-lg px-3.5 py-2 transition-all ${
+              diagnosticMode === "full"
+                ? "bg-[#174b35] text-white shadow-2xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Full Lab + Photo Assessment
+          </button>
+          <button
+            type="button"
+            onClick={() => setDiagnosticMode("photo_only")}
+            className={`rounded-lg px-3.5 py-2 transition-all ${
+              diagnosticMode === "photo_only"
+                ? "bg-[#174b35] text-white shadow-2xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Photo-Only Physical Screening (No Lab Numbers)
+          </button>
+        </div>
+        {diagnosticMode === "full" && (
+          <button
+            type="button"
+            onClick={() => setShcOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+          >
+            <FileText size={14} />
+            <span>{shcOpen ? "Hide Soil Health Card Parser" : "Auto-Fill from Soil Health Card Text"}</span>
+          </button>
+        )}
+      </div>
+
+      {diagnosticMode === "full" && shcNotice && (
+        <div className="mb-6 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-900">
+          <span className="font-medium">{shcNotice}</span>
+          <button
+            type="button"
+            onClick={() => setShcNotice("")}
+            className="text-emerald-600 hover:text-emerald-900"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {diagnosticMode === "full" && shcOpen && (
+        <div className="mb-6 rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Paste Soil Health Card (SHC) or Probe Summary Text
+              </h3>
+              <p className="text-xs text-slate-500">
+                Automatically extracts N, P, K, pH, Organic Matter (or converts Organic Carbon OC % × 1.724), and Moisture.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setShcText("Sample: SHC-KVK-2026 | N: 138 mg/kg | P: 42 mg/kg | K: 108 mg/kg | pH: 6.5 | OC: 0.85% | Moisture: 23%")
+              }
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              Insert Sample SHC Text
+            </button>
+          </div>
+          <textarea
+            rows={3}
+            value={shcText}
+            onChange={(e) => setShcText(e.target.value)}
+            placeholder="e.g. N: 140, P: 45, K: 110, pH: 6.8, OC: 1.1%, Moisture: 24%"
+            className="mt-3 w-full rounded-xl border border-slate-200 p-3 text-xs font-mono text-slate-800 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
+          />
+          <div className="mt-3 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShcOpen(false)}
+              className="rounded-xl border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => applySoilCardText(shcText)}
+              disabled={!shcText.trim()}
+              className="rounded-xl bg-[#174b35] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#103c2a] disabled:opacity-50"
+            >
+              Parse &amp; Fill Form
+            </button>
+          </div>
+        </div>
+      )}
+
+      {diagnosticMode === "photo_only" ? (
+        <div className="grid gap-8 lg:grid-cols-12 items-start">
+          <div className="lg:col-span-5 space-y-5">
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2">
+                <Camera size={16} className="text-emerald-600" />
+                Soil Camera / Photo Input
+              </h3>
+              <p className="mt-1 text-xs text-slate-500">
+                No NPK lab numbers required. Snap or upload a soil photo to run ResNet-18 physical grading, GrabCut foreground isolation, and PyTorch Grad-CAM.
+              </p>
+
+              {cameraOpen ? (
+                <div className="mt-4">
+                  <CameraCapture
+                    onCapture={handleFileSelection}
+                    onClose={() => setCameraOpen(false)}
+                  />
+                </div>
+              ) : file && preview ? (
+                <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={preview}
+                    alt="Selected soil photo"
+                    className="aspect-[4/3] w-full rounded-xl object-cover border border-emerald-200"
+                  />
+                  <div className="mt-3 flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-bold text-slate-800">{file.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFile(null);
+                        setPreview("");
+                        setPhotoScreenResult(null);
+                      }}
+                      className="text-xs font-bold text-rose-600 hover:underline"
+                    >
+                      Change Photo
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 p-6 text-center hover:border-emerald-500 hover:bg-emerald-50/30 transition-all"
+                  >
+                    <UploadCloud size={24} className="text-emerald-600" />
+                    <span className="mt-2 text-xs font-bold text-slate-700">Upload Photo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCameraOpen(true)}
+                    className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 p-6 text-center hover:border-emerald-500 hover:bg-emerald-50/30 transition-all"
+                  >
+                    <Camera size={24} className="text-teal-600" />
+                    <span className="mt-2 text-xs font-bold text-slate-700">Live Camera</span>
+                  </button>
+                </div>
+              )}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png"
+                className="hidden"
+                onChange={(e) => handleFileSelection(e.target.files?.[0])}
+              />
+              <input
+                ref={mobileCameraInputRef}
+                type="file"
+                accept="image/jpeg,image/png"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => handleFileSelection(e.target.files?.[0])}
+              />
+              <div className="mt-2 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => mobileCameraInputRef.current?.click()}
+                  className="text-[11px] font-semibold text-teal-700 hover:underline"
+                >
+                  Open native Android rear camera (capture=environment)
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={!file || screeningPhoto}
+                onClick={() => void runPhotoOnlyScreening()}
+                className="mt-5 w-full flex items-center justify-center gap-2 rounded-xl bg-[#174b35] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#103c2a] disabled:opacity-50"
+              >
+                <Sparkles size={16} />
+                <span>{screeningPhoto ? "Running CNN + Grad-CAM..." : "Analyze Soil Photo Now"}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="lg:col-span-7">
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
+              {photoScreenResult ? (
+                <div className="space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div>
+                      <h3 className="text-base font-extrabold text-slate-900">
+                        Visual Physical Soil Screening Result
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        {photoScreenResult.original_filename} · {photoScreenResult.width}×{photoScreenResult.height}
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-bold text-indigo-800">
+                      {photoScreenResult.cnn_soil_classification.available
+                        ? `${photoScreenResult.cnn_soil_classification.prediction} (${Math.round((photoScreenResult.cnn_soil_classification.confidence || 0) * 100)}%)`
+                        : photoScreenResult.cnn_soil_classification.status}
+                    </span>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    {photoScreenResult.previews.corrected_data_url && (
+                      <div>
+                        <span className="text-[11px] font-bold text-slate-600 block mb-1">224×224 Color Corrected</span>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={photoScreenResult.previews.corrected_data_url} alt="Corrected soil" className="w-full aspect-square rounded-xl border border-slate-200 object-cover" />
+                      </div>
+                    )}
+                    {photoScreenResult.previews.segmented_data_url && (
+                      <div>
+                        <span className="text-[11px] font-bold text-slate-600 block mb-1">GrabCut Foreground</span>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={photoScreenResult.previews.segmented_data_url} alt="Segmented soil" className="w-full aspect-square rounded-xl border border-slate-200 object-cover bg-slate-50" />
+                      </div>
+                    )}
+                    {photoScreenResult.previews.gradcam_data_url && (
+                      <div>
+                        <span className="text-[11px] font-bold text-indigo-700 block mb-1">PyTorch CNN Grad-CAM</span>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={photoScreenResult.previews.gradcam_data_url} alt="Grad-CAM soil overlay" className="w-full aspect-square rounded-xl border border-indigo-200 object-cover" />
+                      </div>
+                    )}
+                  </div>
+
+                  {photoScreenResult.cnn_soil_classification.probabilities && (
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      {Object.entries(photoScreenResult.cnn_soil_classification.probabilities).map(([cls, prob]) => (
+                        <div key={cls} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs">
+                          <div className="flex justify-between font-bold text-slate-800">
+                            <span className="truncate">{cls}</span>
+                            <span>{Math.round(prob * 100)}%</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid gap-3 sm:grid-cols-3 text-xs">
+                    <div className="rounded-xl border border-slate-200 p-3">
+                      <span className="text-[10px] font-bold uppercase text-slate-400">OpenCV Tone</span>
+                      <p className="mt-1 font-bold text-slate-900">
+                        {photoScreenResult.visual_analysis.dominant_color_hex.toUpperCase()} · Darkness {photoScreenResult.visual_analysis.soil_tone.darkness_index}%
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 p-3">
+                      <span className="text-[10px] font-bold uppercase text-slate-400">Surface Roughness</span>
+                      <p className="mt-1 font-bold text-slate-900">
+                        Edge {photoScreenResult.visual_analysis.texture.edge_density_pct}% · {photoScreenResult.visual_analysis.texture.estimated_class}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 p-3">
+                      <span className="text-[10px] font-bold uppercase text-slate-400">Sharpness / Light</span>
+                      <p className="mt-1 font-bold text-slate-900">
+                        {photoScreenResult.visual_analysis.texture.sharpness_score}/100 · {photoScreenResult.visual_analysis.texture.illumination}
+                      </p>
+                    </div>
+                  </div>
+
+                  <p className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-900 leading-relaxed">
+                    {photoScreenResult.scientific_note}
+                  </p>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setDiagnosticMode("full")}
+                      className="rounded-xl bg-[#174b35] px-4 py-2 text-xs font-bold text-white hover:bg-[#103c2a]"
+                    >
+                      Add Lab NPK Numbers &amp; Save Full Record &rarr;
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="py-16 text-center">
+                  <Camera size={28} className="mx-auto text-slate-300 mb-3" />
+                  <h4 className="font-bold text-slate-800 text-sm">Ready for Camera-Only Physical Soil Screening</h4>
+                  <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
+                    Upload or snap a close-range soil photo on the left to inspect ResNet-18 PSD particle-size grading, GrabCut isolation, OpenCV surface cues, and Grad-CAM heatmaps.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+      /* Main Dual-Column Workspace */
       <form onSubmit={handleSubmit} className="grid gap-8 lg:grid-cols-12 items-start">
         {/* Left Column: Form Inputs (7 cols) */}
         <div className="lg:col-span-7 space-y-6">
@@ -1221,6 +1578,7 @@ export default function AnalysisPage() {
           </div>
         </div>
       </form>
+      )}
     </DashboardLayout>
   );
 }

@@ -200,6 +200,23 @@ def test_ml_status_and_cnn_gradcam_api(monkeypatch):
         )
         assert fusion_res.status_code == 200
         assert fusion_res.json()["cnn_soil_classification"]["available"] is True
+
+        # Photo-only soil screening endpoint (no lab numbers required)
+        img_screen_buf = BytesIO()
+        Image.new("RGB", (260, 260), (132, 108, 84)).save(img_screen_buf, format="JPEG")
+        img_screen_buf.seek(0)
+        screen_res = client.post(
+            "/api/assessments/image-screen",
+            headers=_headers(client, True),
+            files={"file": ("field_only.jpg", img_screen_buf, "image/jpeg")},
+        )
+        assert screen_res.status_code == 200
+        screen_body = screen_res.json()
+        assert screen_body["mode"] == "image_only_screening"
+        assert screen_body["cnn_soil_classification"]["available"] is True
+        assert screen_body["cnn_soil_classification"]["prediction"] in PSD_CLASSES
+        assert screen_body["previews"]["corrected_data_url"].startswith("data:image/png;base64,")
+        assert screen_body["previews"]["gradcam_data_url"].startswith("data:image/png;base64,")
     finally:
         if record_id is not None:
             client.delete(f"/api/soil-records/{record_id}", headers=_headers(client, True))
@@ -215,3 +232,44 @@ def test_ml_status_and_cnn_gradcam_api(monkeypatch):
                 db.commit()
         finally:
             db.close()
+
+
+def test_multilingual_advisory_speak_all_16_languages():
+    client = TestClient(app)
+    expected_codes = {
+        "en": "en-IN",
+        "hi": "hi-IN",
+        "kn": "kn-IN",
+        "te": "te-IN",
+        "ta": "ta-IN",
+        "ml": "ml-IN",
+        "mr": "mr-IN",
+        "gu": "gu-IN",
+        "bn": "bn-IN",
+        "pa": "pa-IN",
+        "or": "od-IN",
+        "as": "as-IN",
+        "ur": "ur-IN",
+        "es": "es-ES",
+        "fr": "fr-FR",
+        "ar": "ar-SA",
+    }
+    for lang, bcp47 in expected_codes.items():
+        res = client.post(
+            "/api/advisory/speak",
+            json={
+                "nitrogen": 120,
+                "phosphorus": 40,
+                "potassium": 95,
+                "ph": 6.5,
+                "organic_matter": 2.5,
+                "moisture": 22,
+                "language": lang,
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["language_code"] == bcp47
+        assert len(body["text"]) > 25
+
+    assert client.post("/api/assessments/image-screen").status_code == 401

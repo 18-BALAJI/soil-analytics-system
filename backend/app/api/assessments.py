@@ -7,6 +7,8 @@ mixing rule-based scores with ML probabilities.
 
 from __future__ import annotations
 
+import base64
+import tempfile
 from pathlib import Path
 from uuid import uuid4
 
@@ -32,7 +34,11 @@ from backend.app.services.image_processing import (
     preprocess_soil_image,
     validate_soil_image,
 )
-from backend.app.services.ml import run_multimodal_fusion
+from backend.app.services.ml import (
+    generate_gradcam_overlay,
+    predict_soil_cnn,
+    run_multimodal_fusion,
+)
 from backend.app.services.soil_advisory import evaluate_soil_health
 from backend.app.services.storage import (
     mirror_to_cloud_if_configured,
@@ -195,6 +201,73 @@ async def create_full_soil_assessment(
         "cross_modal_notes": fusion["cross_modal_notes"],
         "fusion_mode": fusion["fusion_mode"],
     }
+
+
+@router.post("/image-screen")
+async def screen_soil_image_only(
+    user: CurrentUser,
+    file: UploadFile = File(...),
+):
+    """Run image-only physical soil screening (OpenCV + ResNet-18 CNN + Grad-CAM) without requiring lab metrics."""
+    void_user = user.id
+    _ = void_user
+    if not file or not file.filename:
+        raise HTTPException(status_code=400, detail="Soil image file is required.")
+    if file.content_type not in {"image/jpeg", "image/png", "application/octet-stream"}:
+        raise HTTPException(status_code=415, detail="Only JPEG and PNG images are supported.")
+
+    image_bytes = await file.read()
+    max_size = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    try:
+        validated_image, image_format = validate_soil_image(image_bytes, max_size)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        ext = ".jpg" if image_format == "JPEG" else ".png"
+        orig_path = tmp / f"orig{ext}"
+        proc_path = tmp / "processed.png"
+        corr_path = tmp / "corrected.png"
+        seg_path = tmp / "segmented.png"
+        mask_path = tmp / "mask.png"
+
+        orig_path.write_bytes(image_bytes)
+        prep = preprocess_soil_image(
+            validated_image,
+            proc_path,
+            corrected_path=corr_path,
+            segmented_path=seg_path,
+            mask_path=mask_path,
+        )
+        visual_analysis = analyze_soil_visuals(orig_path)
+        cnn_result = predict_soil_cnn(orig_path)
+        gradcam_result = generate_gradcam_overlay(orig_path)
+
+        def _b64_png(png_data: bytes | None) -> str | None:
+            if not png_data:
+                return None
+            return "data:image/png;base64," + base64.b64encode(png_data).decode("ascii")
+
+        return {
+            "mode": "image_only_screening",
+            "original_filename": Path(file.filename).name,
+            "width": validated_image.width,
+            "height": validated_image.height,
+            "preprocessing": prep,
+            "visual_analysis": visual_analysis,
+            "cnn_soil_classification": cnn_result,
+            "previews": {
+                "corrected_data_url": _b64_png(corr_path.read_bytes() if corr_path.is_file() else None),
+                "segmented_data_url": _b64_png(seg_path.read_bytes() if seg_path.is_file() else None),
+                "gradcam_data_url": _b64_png(gradcam_result.get("png_bytes")),
+            },
+            "scientific_note": (
+                "Visual screening measures physical particle-size grading (ResNet-18 CNN), "
+                "surface roughness, and humus darkness indicators. Exact N/P/K (mg/kg) and pH "
+                "require a Soil Health Card or laboratory probe measurement."
+            ),
+        }
 
 
 @router.get("/{record_id}")

@@ -55,12 +55,12 @@ class AdvisorySpeakRequest(BaseModel):
     ph: float = Field(ge=0, le=14)
     organic_matter: float = Field(ge=0, le=100)
     moisture: float = Field(ge=0, le=100)
-    language: str = Field(default="en", pattern="^(en|hi|kn|en-IN|hi-IN|kn-IN)$")
+    language: str = Field(default="en", pattern="^[a-z]{2}(-[A-Za-z]{2,4})?$")
 
 
 @router.post("/speak")
 def speak_advisory(payload: AdvisorySpeakRequest):
-    """Generate localized Hindi/Kannada/English voice readout via Sarvam AI or browser TTS fallback."""
+    """Generate localized regional/global voice readout via Sarvam AI or browser TTS fallback."""
     result = evaluate_soil_health(
         nitrogen=payload.nitrogen,
         phosphorus=payload.phosphorus,

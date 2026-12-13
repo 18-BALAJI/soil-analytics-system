@@ -3,6 +3,7 @@ import secrets
 import re
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 import hashlib
 import logging
 from sqlalchemy import func
@@ -68,20 +69,31 @@ def _check_rate(db: Session, request: Request) -> None:
     since = datetime.now(timezone.utc) - timedelta(minutes=10)
     count = db.query(func.count(LoginAuditLog.id)).filter(
         LoginAuditLog.ip_address == ip,
-        LoginAuditLog.event_type.in_(("login_failed", "otp_requested", "otp_failed")),
+        LoginAuditLog.event_type.in_(("login_failed", "otp_failed")),
         LoginAuditLog.created_at >= since,
     ).scalar() or 0
-    if count >= 15:
+    if count >= 20:
         raise HTTPException(429, "Too many requests. Try again later.")
 
 
 def _check_identifier_rate(db: Session, identifier: str) -> None:
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
     identifier_digest = hashlib.sha256(identifier.encode()).hexdigest()
+    last_reset = (
+        db.query(LoginAuditLog.created_at)
+        .filter(
+            LoginAuditLog.identifier_hash == identifier_digest,
+            LoginAuditLog.event_type == "password_reset",
+            LoginAuditLog.created_at >= cutoff,
+        )
+        .order_by(LoginAuditLog.created_at.desc())
+        .scalar()
+    )
+    window_start = max(cutoff, last_reset) if last_reset else cutoff
     failures = db.query(func.count(LoginAuditLog.id)).filter(
         LoginAuditLog.identifier_hash == identifier_digest,
         LoginAuditLog.event_type == "login_failed",
-        LoginAuditLog.created_at >= cutoff,
+        LoginAuditLog.created_at >= window_start,
     ).scalar() or 0
     if failures >= 8:
         raise HTTPException(429, "Too many requests. Try again later.")
@@ -229,6 +241,9 @@ def register(payload: RegisterInput, request: Request, response: Response, backg
             if exc.status_code == 429:
                 return message
             raise
+        if not existing.is_email_verified and not existing.is_phone_verified and existing.last_login_at is None:
+            existing.full_name = payload.full_name.strip()
+            existing.password_hash = hash_password(payload.password)
         _deliver(db, identifier, kind, code, "register", request, background_tasks)
         return message
     role = db.query(Role).filter(Role.name == "FARMER").one()
@@ -261,10 +276,12 @@ def send_otp(payload: SendOtpInput, request: Request, background_tasks: Backgrou
     user = _user_by_identifier(db, identifier, kind)
     purpose = payload.purpose
     # Keep status and response shape identical for identifiers that cannot receive a code.
+    verified = bool(user and (user.is_email_verified if kind == "email" else user.is_phone_verified))
+    unverified_pending = bool(user and not user.is_active and not verified and user.last_login_at is None)
     allowed = bool(user and (
         (purpose == "register" and not user.is_active)
-        or (purpose in {"login", "password_reset"} and user.is_active
-            and (user.is_email_verified if kind == "email" else user.is_phone_verified))
+        or (purpose == "login" and ((user.is_active and verified) or unverified_pending))
+        or (purpose == "password_reset" and user.is_active and verified)
     ))
     if not allowed:
         return {"message": "Request accepted. A code may arrive if the account is eligible and provider delivery succeeds."}
@@ -278,24 +295,57 @@ def send_otp(payload: SendOtpInput, request: Request, background_tasks: Backgrou
     return {"message": "Request accepted. A code may arrive if the account is eligible and provider delivery succeeds."}
 
 
-@router.post("/login", status_code=202, summary="Verify password and send sign-in code")
-def login(payload: LoginInput, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+@router.post("/login", summary="Verify email or mobile number and password to establish session")
+def login(payload: LoginInput, request: Request, response: Response, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     check_origin(request)
     _check_rate(db, request)
     identifier, kind = _identify(payload.identifier)
-    require_delivery_configured(kind)
     _check_identifier_rate(db, identifier)
     user = _user_by_identifier(db, identifier, kind)
-    if not user or not user.is_active or not verify_password(payload.password, user.password_hash):
+    if not user or not verify_password(payload.password, user.password_hash):
         db.add(LoginAuditLog(user_id=user.id if user else None, event_type="login_failed", identifier_hash=hashlib.sha256(identifier.encode()).hexdigest(), ip_address=request.client.host if request.client else None))
         db.commit()
-        return {"message": "If the credentials are valid and delivery succeeds, a verification code may arrive."}
+        raise HTTPException(401, "Invalid email/mobile number or password.")
+
     verified = user.is_email_verified if kind == "email" else user.is_phone_verified
-    if not verified:
-        return {"message": "If the credentials are valid and delivery succeeds, a verification code may arrive."}
-    code = _issue_otp(db, user, identifier, kind, "login", payload.remember_me)
-    _deliver(db, identifier, kind, code, "login", request, background_tasks)
-    return {"message": "If the credentials are valid and delivery succeeds, a verification code may arrive."}
+    unverified_pending = not user.is_active and not verified and user.last_login_at is None
+    if not user.is_active and not unverified_pending:
+        db.add(LoginAuditLog(user_id=user.id, event_type="login_failed", identifier_hash=hashlib.sha256(identifier.encode()).hexdigest(), ip_address=request.client.host if request.client else None))
+        db.commit()
+        raise HTTPException(403, "Account is not active. Contact your administrator.")
+
+    if unverified_pending or not verified:
+        otp_purpose = "register" if unverified_pending else "login"
+        require_delivery_configured(kind)
+        try:
+            code = _issue_otp(db, user, identifier, kind, otp_purpose, payload.remember_me)
+        except HTTPException as exc:
+            if exc.status_code == 429:
+                return JSONResponse(
+                    status_code=202,
+                    content={
+                        "verification_required": True,
+                        "purpose": otp_purpose,
+                        "message": "Your account is not verified yet. Enter the 6-digit code sent to your email or mobile number.",
+                    },
+                )
+            raise
+        _deliver(db, identifier, kind, code, otp_purpose, request, background_tasks)
+        return JSONResponse(
+            status_code=202,
+            content={
+                "verification_required": True,
+                "purpose": otp_purpose,
+                "message": "Please verify your account first. A 6-digit verification code has been sent.",
+            },
+        )
+
+    _create_session(db, user, response, request, remember_me=payload.remember_me)
+    return {
+        "verification_required": False,
+        "user": _user_out(user),
+        "message": "Signed in successfully.",
+    }
 
 
 @router.post("/verify-otp", summary="Verify code and establish session")
@@ -312,8 +362,13 @@ def verify_otp(payload: OtpVerifyInput, request: Request, response: Response, db
         setattr(user, "is_email_verified" if kind == "email" else "is_phone_verified", True)
         user.is_active = True
     elif not user.is_active:
-        db.commit()
-        raise HTTPException(403, "Account is not active.")
+        verified = user.is_email_verified if kind == "email" else user.is_phone_verified
+        if not verified and user.last_login_at is None:
+            setattr(user, "is_email_verified" if kind == "email" else "is_phone_verified", True)
+            user.is_active = True
+        else:
+            db.commit()
+            raise HTTPException(403, "Account is not active.")
     db.commit()
     if payload.purpose == "register":
         db.add(LoginAuditLog(user_id=user.id, event_type="account_verified", ip_address=request.client.host if request.client else None))
@@ -352,6 +407,12 @@ def reset_password(payload: PasswordResetInput, request: Request, response: Resp
         db.commit()
         raise HTTPException(400, "The code is invalid or expired.")
     user.password_hash = hash_password(payload.new_password)
+    db.add(LoginAuditLog(
+        user_id=user.id,
+        event_type="password_reset",
+        identifier_hash=hashlib.sha256(identifier.encode()).hexdigest(),
+        ip_address=request.client.host if request.client else None,
+    ))
     for session in db.query(RefreshToken).filter(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None)):
         session.revoked_at = datetime.now(timezone.utc)
     db.commit()

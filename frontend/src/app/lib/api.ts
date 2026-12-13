@@ -337,7 +337,7 @@ export const authApi = {
   register: (payload: { full_name: string; email?: string; phone_number?: string; password: string; terms_accepted: boolean }) =>
     request<{ message: string }>("/api/auth/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
   login: (identifier: string, password: string, remember_me: boolean) =>
-    request<{ message: string }>("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier, password, remember_me }) }),
+    request<{ verification_required?: boolean; purpose?: "register" | "login"; user?: AuthUser; message: string }>("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier, password, remember_me }) }),
   sendOtp: (identifier: string, purpose: "register" | "login" | "password_reset") =>
     request<{ message: string }>("/api/auth/send-otp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier, purpose }) }),
   verifyOtp: (identifier: string, code: string, purpose: "register" | "login") =>
@@ -397,7 +397,7 @@ export const advisoryApi = {
     ph: number;
     organic_matter: number;
     moisture: number;
-    language: "en" | "hi" | "kn";
+    language: string;
   }) =>
     request<SpeakResponse>("/api/advisory/speak", {
       method: "POST",
@@ -429,8 +429,43 @@ export interface FullAssessmentResult {
   cross_modal_notes?: string[];
 }
 
+export interface ImageScreenResult {
+  mode: string;
+  original_filename: string;
+  width: number;
+  height: number;
+  preprocessing: {
+    segmentation_status: string;
+    foreground_ratio?: number;
+  };
+  visual_analysis: VisualAnalysisResult["analysis"];
+  cnn_soil_classification: {
+    available: boolean;
+    status: string;
+    model_version?: string | null;
+    backbone?: string;
+    prediction?: string;
+    confidence?: number;
+    probabilities?: Record<string, number>;
+  };
+  previews: {
+    corrected_data_url: string | null;
+    segmented_data_url: string | null;
+    gradcam_data_url: string | null;
+  };
+  scientific_note: string;
+}
+
 export const assessmentsApi = {
   get: (recordId: number) => request<FullAssessmentResult>(`/api/assessments/${recordId}`),
+  screenImage: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<ImageScreenResult>("/api/assessments/image-screen", {
+      method: "POST",
+      body: form,
+    });
+  },
 };
 
 export const mlApi = {

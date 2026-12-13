@@ -147,20 +147,25 @@ def test_otp_registration_ownership_reset_rotation_and_logout(monkeypatch):
         assert reset.status_code == 200
         assert client.get("/api/soil-records/summary").status_code == 401
 
+        bad_login = client.post("/api/auth/login", headers=_headers(client), json={
+            "identifier": alice_email, "password": "Wrong-Password-1!", "remember_me": True,
+        })
+        assert bad_login.status_code == 401
+
+        sent_codes.clear()
         login = client.post("/api/auth/login", headers=_headers(client), json={
             "identifier": alice_email, "password": "New-Soil-Strong-94!", "remember_me": True,
         })
-        assert login.status_code == 202
-        login_code = sent_codes[-1][1]
-        client.post("/api/auth/verify-otp", headers=_headers(client), json={
-            "identifier": alice_email, "code": login_code, "purpose": "login",
-        }).raise_for_status()
+        assert login.status_code == 200
+        assert login.json()["verification_required"] is False
+        assert len(sent_codes) == 0
+        assert client.cookies.get("soil_access")
         assert client.get("/api/soil-records/summary").status_code == 200
 
         assert client.post("/api/auth/logout", headers=_headers(client, True)).status_code == 200
         assert client.get("/api/soil-records/summary").status_code == 401
         replay = client.post("/api/auth/verify-otp", headers=_headers(client), json={
-            "identifier": alice_email, "code": login_code, "purpose": "login",
+            "identifier": alice_email, "code": reset_code, "purpose": "login",
         })
         assert replay.status_code == 400
     finally:
@@ -241,4 +246,160 @@ def test_failed_otp_delivery_does_not_lock_resend_cooldown(monkeypatch):
             db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
             db.commit()
             db.close()
+        client.close()
+
+
+def test_unverified_pending_user_can_complete_verification_via_login_and_admin_disabled_stays_blocked(monkeypatch):
+    sent_codes: list[tuple[str, str]] = []
+    monkeypatch.setattr(auth_api, "require_delivery_configured", lambda _kind: None)
+    monkeypatch.setattr(auth_api, "deliver_otp", lambda _id, _k, code, purpose: sent_codes.append((purpose, code)))
+
+    suffix = token_hex(6)
+    email = f"pending-{suffix}@example.test"
+    user_id = 0
+    ip = f"10.{int(suffix[:2], 16)}.{int(suffix[2:4], 16)}.11"
+    client = TestClient(app, client=(ip, 12345))
+    try:
+        # Step 1: Register without completing registration OTP
+        reg = client.post("/api/auth/register", headers=_headers(client), json={
+            "full_name": "Pending User", "email": email,
+            "password": "Soil-Pending-99!", "terms_accepted": True,
+        })
+        assert reg.status_code == 202
+        assert len(sent_codes) == 1
+        reg_code = sent_codes[-1][1]
+
+        # Step 2: Unverified user logging in immediately redirects back to verification without 429 crash
+        login1 = client.post("/api/auth/login", headers=_headers(client), json={
+            "identifier": email, "password": "Soil-Pending-99!", "remember_me": False,
+        })
+        assert login1.status_code == 202
+        assert login1.json()["verification_required"] is True
+        assert login1.json()["purpose"] == "register"
+
+        # Immediate double-click login within cooldown should not throw 429
+        login2 = client.post("/api/auth/login", headers=_headers(client), json={
+            "identifier": email, "password": "Soil-Pending-99!", "remember_me": False,
+        })
+        assert login2.status_code == 202
+        assert login2.json()["verification_required"] is True
+
+        # Step 3: Verify registration OTP activates account and establishes session
+        verify = client.post("/api/auth/verify-otp", headers=_headers(client), json={
+            "identifier": email, "code": reg_code, "purpose": "register",
+        })
+        assert verify.status_code == 200
+        assert verify.json()["user"]["is_email_verified"] is True
+        assert client.get("/api/auth/me").status_code == 200
+
+        # Step 4: Verified returning user signs in with password ONLY (no OTP requested)
+        client.post("/api/auth/logout", headers=_headers(client, True)).raise_for_status()
+        sent_codes.clear()
+        direct_login = client.post("/api/auth/login", headers=_headers(client), json={
+            "identifier": email, "password": "Soil-Pending-99!", "remember_me": False,
+        })
+        assert direct_login.status_code == 200
+        assert direct_login.json()["verification_required"] is False
+        assert len(sent_codes) == 0
+        assert client.get("/api/auth/me").status_code == 200
+
+        # Step 5: Admin disables the already-verified user -> login blocked cleanly (403), no OTP
+        db = SessionLocal()
+        u = db.query(User).filter(User.normalized_email == email).one()
+        user_id = u.id
+        u.is_active = False
+        db.commit()
+        db.close()
+
+        sent_codes.clear()
+        client.cookies.clear()
+        blocked = client.post("/api/auth/login", headers=_headers(client), json={
+            "identifier": email, "password": "Soil-Pending-99!", "remember_me": False,
+        })
+        assert blocked.status_code == 403
+        assert len(sent_codes) == 0
+    finally:
+        if user_id:
+            db = SessionLocal()
+            db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
+            db.commit()
+            db.close()
+        else:
+            db = SessionLocal()
+            db.query(User).filter(User.normalized_email == email).delete(synchronize_session=False)
+            db.commit()
+            db.close()
+        client.close()
+
+
+def test_reregister_updates_unverified_password_and_reset_clears_lockout(monkeypatch):
+    sent_codes: list[tuple[str, str]] = []
+    monkeypatch.setattr(auth_api, "require_delivery_configured", lambda _kind: None)
+
+    def fail_delivery(*_args):
+        raise TimeoutError("smtp down")
+
+    suffix = token_hex(6)
+    email = f"rereg-{suffix}@example.test"
+    user_id = 0
+    ip = f"10.{int(suffix[:2], 16)}.{int(suffix[2:4], 16)}.13"
+    client = TestClient(app, client=(ip, 12345))
+    try:
+        # 1. Initial registration fails delivery -> unverified row remains with old password
+        monkeypatch.setattr(auth_api, "deliver_otp", fail_delivery)
+        assert client.post("/api/auth/register", headers=_headers(client), json={
+            "full_name": "Old Name", "email": email,
+            "password": "Old-Password-1!", "terms_accepted": True,
+        }).status_code == 202
+
+        # 2. Re-register with a NEW password updates the unverified account cleanly
+        monkeypatch.setattr(auth_api, "deliver_otp", lambda _id, _k, code, purpose: sent_codes.append((purpose, code)))
+        assert client.post("/api/auth/register", headers=_headers(client), json={
+            "full_name": "New Name", "email": email,
+            "password": "New-Password-2!", "terms_accepted": True,
+        }).status_code == 202
+        verify = client.post("/api/auth/verify-otp", headers=_headers(client), json={
+            "identifier": email, "code": sent_codes[-1][1], "purpose": "register",
+        })
+        assert verify.status_code == 200
+        assert verify.json()["user"]["full_name"] == "New Name"
+        client.post("/api/auth/logout", headers=_headers(client, True)).raise_for_status()
+
+        # 3. Direct sign-in works with the NEW password, not the old one
+        assert client.post("/api/auth/login", headers=_headers(client), json={
+            "identifier": email, "password": "Old-Password-1!", "remember_me": False,
+        }).status_code == 401
+        assert client.post("/api/auth/login", headers=_headers(client), json={
+            "identifier": email, "password": "New-Password-2!", "remember_me": False,
+        }).status_code == 200
+        client.post("/api/auth/logout", headers=_headers(client, True)).raise_for_status()
+
+        # 4. Trigger 7 more failed logins (total 8 with Old-Password-1! above) -> locked out (429), then reset password -> unlocked
+        for _ in range(7):
+            assert client.post("/api/auth/login", headers=_headers(client), json={
+                "identifier": email, "password": "Wrong-Password!", "remember_me": False,
+            }).status_code == 401
+        assert client.post("/api/auth/login", headers=_headers(client), json={
+            "identifier": email, "password": "New-Password-2!", "remember_me": False,
+        }).status_code == 429
+
+        client.post("/api/auth/forgot-password", headers=_headers(client), json={"identifier": email}).raise_for_status()
+        client.post("/api/auth/reset-password", headers=_headers(client), json={
+            "identifier": email, "code": sent_codes[-1][1], "new_password": "Reset-Password-3!",
+        }).raise_for_status()
+        assert client.post("/api/auth/login", headers=_headers(client), json={
+            "identifier": email, "password": "Reset-Password-3!", "remember_me": False,
+        }).status_code == 200
+
+        db = SessionLocal()
+        user_id = db.query(User.id).filter(User.normalized_email == email).scalar() or 0
+        db.close()
+    finally:
+        db = SessionLocal()
+        if user_id:
+            db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
+        else:
+            db.query(User).filter(User.normalized_email == email).delete(synchronize_session=False)
+        db.commit()
+        db.close()
         client.close()

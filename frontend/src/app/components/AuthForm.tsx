@@ -9,12 +9,24 @@ import { authApi } from "../lib/api";
 
 type Mode = "login" | "register" | "verify" | "forgot" | "reset";
 const titles: Record<Mode, { title: string; subtitle: string }> = {
-  login: { title: "Welcome back", subtitle: "Sign in to your soil intelligence workspace." },
-  register: { title: "Create your account", subtitle: "Start making informed decisions for every field." },
-  verify: { title: "Verify your account", subtitle: "Enter the six-digit code if provider delivery succeeded. Contact your administrator if no code arrives." },
+  login: { title: "Welcome back", subtitle: "Sign in with your email or mobile number and password." },
+  register: { title: "Create your account", subtitle: "Verify your email or mobile number once with a one-time code to activate your account." },
+  verify: { title: "Verify your account", subtitle: "Enter the six-digit code sent to your email or mobile number. Contact your administrator if no code arrives." },
   forgot: { title: "Reset your password", subtitle: "Request a one-time code. If delivery is available, it will go to the registered email or phone." },
   reset: { title: "Choose a new password", subtitle: "Verify the reset code and secure your account again." },
 };
+
+function resolveNextDestination(searchNext: string | null): string {
+  const next = searchNext || sessionStorage.getItem("soil_next");
+  sessionStorage.removeItem("soil_next");
+  if (!next) return "/dashboard";
+  const candidate = new URL(next, window.location.origin);
+  const roots = ["/dashboard", "/analysis", "/records", "/images", "/settings", "/admin"];
+  if (candidate.origin === window.location.origin && roots.some((root) => candidate.pathname === root || candidate.pathname.startsWith(`${root}/`))) {
+    return candidate.pathname + candidate.search;
+  }
+  return "/dashboard";
+}
 
 export default function AuthForm({ mode }: { mode: Mode }) {
   const router = useRouter();
@@ -26,11 +38,14 @@ export default function AuthForm({ mode }: { mode: Mode }) {
   const [showPassword, setShowPassword] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [identifier, setIdentifier] = useState("");
+  const [hasStoredIdentifier, setHasStoredIdentifier] = useState(true);
   const [purpose, setPurpose] = useState<"register" | "login">("login");
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setIdentifier(sessionStorage.getItem("soil_identifier") || "");
+      const stored = sessionStorage.getItem("soil_identifier") || "";
+      setIdentifier(stored);
+      setHasStoredIdentifier(Boolean(stored));
       setPurpose(sessionStorage.getItem("soil_otp_purpose") === "register" ? "register" : "login");
       const resendAt = Number(sessionStorage.getItem("soil_resend_at") || 0);
       setSeconds(Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)));
@@ -69,10 +84,17 @@ export default function AuthForm({ mode }: { mode: Mode }) {
     try {
       if (mode === "login") {
         const id = text("identifier");
-        await authApi.login(id, text("password"), values.get("remember_me") === "on");
-        saveFlow(id, "login"); setSeconds(60); setNotice("If your credentials are valid and provider delivery succeeds, a verification code may arrive. Contact your administrator if it does not.");
-        if (search.get("next")) sessionStorage.setItem("soil_next", search.get("next") || "");
-        router.push("/verify-otp");
+        const data = await authApi.login(id, text("password"), values.get("remember_me") === "on");
+        if (data.verification_required) {
+          saveFlow(id, data.purpose === "register" ? "register" : "login");
+          setSeconds(60);
+          setNotice(data.message);
+          if (search.get("next")) sessionStorage.setItem("soil_next", search.get("next") || "");
+          router.push("/verify-otp");
+        } else {
+          sessionStorage.removeItem("soil_otp_purpose");
+          router.replace(resolveNextDestination(search.get("next")));
+        }
       } else if (mode === "register") {
         const id = text("identifier");
         if (text("password") !== text("confirm_password")) throw new Error("Passwords do not match.");
@@ -84,19 +106,11 @@ export default function AuthForm({ mode }: { mode: Mode }) {
         });
         saveFlow(id, "register"); setSeconds(60); router.push("/verify-otp");
       } else if (mode === "verify") {
-        const data = await authApi.verifyOtp(identifier, text("code"), purpose);
+        const activeId = (identifier || text("identifier")).trim();
+        if (!activeId) throw new Error("Enter your email address or mobile number.");
+        const data = await authApi.verifyOtp(activeId, text("code"), purpose);
         sessionStorage.removeItem("soil_otp_purpose");
-        const next = search.get("next") || sessionStorage.getItem("soil_next");
-        sessionStorage.removeItem("soil_next");
-        let destination = "/dashboard";
-        if (next) {
-          const candidate = new URL(next, window.location.origin);
-          const roots = ["/dashboard", "/analysis", "/records", "/images", "/settings", "/admin"];
-          if (candidate.origin === window.location.origin && roots.some((root) => candidate.pathname === root || candidate.pathname.startsWith(`${root}/`))) {
-            destination = candidate.pathname + candidate.search;
-          }
-        }
-        router.replace(destination);
+        router.replace(resolveNextDestination(search.get("next")));
         void data;
       } else if (mode === "forgot") {
         const id = text("identifier");
@@ -144,7 +158,7 @@ export default function AuthForm({ mode }: { mode: Mode }) {
       </div>
       <form className="space-y-4" onSubmit={submit}>
         {mode === "register" && <div><label className={labelClass} htmlFor="full_name">Full name</label><input className={inputClass} id="full_name" name="full_name" autoComplete="name" required minLength={2} maxLength={160} placeholder="Your name" /></div>}
-        {(mode === "login" || mode === "register" || mode === "forgot") && <div><label className={labelClass} htmlFor="identifier">{mode === "register" ? "Email or mobile number" : "Email or mobile number"}</label><input className={inputClass} id="identifier" name="identifier" type="text" autoComplete="username" required minLength={3} placeholder="you@example.com or +91 98765 43210" /></div>}
+        {(mode === "login" || mode === "register" || mode === "forgot" || ((mode === "verify" || mode === "reset") && !hasStoredIdentifier)) && <div><label className={labelClass} htmlFor="identifier">Email or mobile number</label><input className={inputClass} id="identifier" name="identifier" type="text" autoComplete="username" value={mode === "verify" || mode === "reset" ? identifier : undefined} onChange={mode === "verify" || mode === "reset" ? (e) => setIdentifier(e.target.value) : undefined} required minLength={3} placeholder="you@example.com or +91 98765 43210" /></div>}
         {(mode === "login" || mode === "register" || mode === "reset") && <div><label className={labelClass} htmlFor="password">{mode === "reset" ? "New password" : "Password"}</label><div className="relative"><input className={`${inputClass} pr-12`} id="password" name="password" type={showPassword ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"} required minLength={mode === "login" ? 1 : 5} maxLength={128} placeholder={mode === "login" ? "Enter your password" : "At least 5 characters"} /><button type="button" onClick={() => setShowPassword((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700" aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></div>}
         {mode === "register" && <div><label className={labelClass} htmlFor="confirm_password">Confirm password</label><input className={inputClass} id="confirm_password" name="confirm_password" type="password" autoComplete="new-password" required minLength={5} maxLength={128} /></div>}
         {(mode === "verify" || mode === "reset") && <div><label className={labelClass} htmlFor="code">Six-digit verification code</label><input className={`${inputClass} text-center font-mono text-lg tracking-[.4em]`} id="code" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required placeholder="••••••" /></div>}

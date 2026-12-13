@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Globe, LogOut, Menu, Plus } from "lucide-react";
+import { LogOut, Menu, Plus } from "lucide-react";
+import LanguagePicker from "./LanguagePicker";
 import Sidebar from "./Sidebar";
 import { AuthUser, authApi, getHealth } from "../lib/api";
-import { AppLanguage, LANGUAGE_LABELS, useI18n } from "../lib/i18n";
+import { useI18n } from "../lib/i18n";
 import { useRouter } from "next/navigation";
 
 const pageTitles: Record<string, { title: string; subtitle: string }> = {
@@ -46,7 +47,7 @@ export default function DashboardLayout({
   } | null>(null);
   const pathname = usePathname();
   const router = useRouter();
-  const { lang, setLang, t } = useI18n();
+  const { t } = useI18n();
   const [user, setUser] = useState<AuthUser | null>(null);
 
   const currentMeta = pageTitles[pathname] || {
@@ -137,24 +138,8 @@ export default function DashboardLayout({
               </span>
             </div>
 
-            {/* Language Switcher: English / Hindi / Kannada */}
-            <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold" title="Select language (English / Hindi / Kannada)">
-              <Globe size={13} className="mx-1.5 text-slate-400 hidden sm:block" />
-              {(["en", "hi", "kn"] as AppLanguage[]).map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => setLang(code)}
-                  className={`rounded-md px-2 py-1 transition-colors ${
-                    lang === code
-                      ? "bg-[#174b35] text-white"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {LANGUAGE_LABELS[code]}
-                </button>
-              ))}
-            </div>
+            {/* Searchable Global & Regional Language Switcher */}
+            <LanguagePicker />
 
             {/* Quick action: New Assessment */}
             {pathname !== "/analysis" && (

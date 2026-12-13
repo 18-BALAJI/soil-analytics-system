@@ -6,7 +6,7 @@ export function proxy(request: NextRequest) {
   const isProtected = protectedRoots.some((root) =>
     request.nextUrl.pathname === root || request.nextUrl.pathname.startsWith(`${root}/`),
   );
-  if (isProtected && !request.cookies.has("soil_access")) {
+  if (isProtected && !request.cookies.has("soil_access") && !request.cookies.has("soil_csrf")) {
     const login = new URL("/login", request.url);
     login.searchParams.set("next", request.nextUrl.pathname + request.nextUrl.search);
     return NextResponse.redirect(login);

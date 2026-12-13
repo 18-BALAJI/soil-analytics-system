@@ -120,11 +120,12 @@ export default function AnalysisPage() {
   const [photoScreenResult, setPhotoScreenResult] = useState<ImageScreenResult | null>(null);
 
   // Live AI diagnostic preview state (Rule-based vs ML Classifier kept strictly separate)
-  const { lang, t } = useI18n();
+  const { lang, t, tx, translateTerm } = useI18n();
   const [liveAdvisory, setLiveAdvisory] = useState<SoilAdvisory | null>(null);
   const [mlStatus, setMlStatus] = useState<MlModelStatus | null>(null);
   const [mlPrediction, setMlPrediction] = useState<MlPredictionResponse | null>(null);
   const [mlExplanation, setMlExplanation] = useState<MlExplanationResponse | null>(null);
+  const [cropSeasonFilter, setCropSeasonFilter] = useState<"all" | "kharif" | "rabi" | "year-round">("all");
   const [evaluating, setEvaluating] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [voiceNote, setVoiceNote] = useState("");
@@ -305,33 +306,33 @@ export default function AnalysisPage() {
   function validate() {
     const nextErrors: Record<string, string> = {};
     if (values.sample_code.trim().length < 2) {
-      nextErrors.sample_code = "Sample ID must be at least 2 characters.";
+      nextErrors.sample_code = tx("Sample ID must be at least 2 characters.");
     }
     const numKeys = ["nitrogen", "phosphorus", "potassium", "ph", "organic_matter", "moisture"];
     numKeys.forEach((key) => {
       const v = values[key as keyof typeof values].trim();
       if (v === "") {
-        nextErrors[key] = "Required field";
+        nextErrors[key] = tx("Required field");
       } else {
         const num = Number(v);
-        if (isNaN(num)) nextErrors[key] = "Must be a valid number";
-        else if (num < 0) nextErrors[key] = "Cannot be negative";
+        if (isNaN(num)) nextErrors[key] = tx("Must be a valid number");
+        else if (num < 0) nextErrors[key] = tx("Cannot be negative");
       }
     });
 
     const phVal = Number(values.ph);
     if (!isNaN(phVal) && (phVal < 0 || phVal > 14)) {
-      nextErrors.ph = "pH must be between 0 and 14";
+      nextErrors.ph = tx("pH must be between 0 and 14");
     }
 
     const moistVal = Number(values.moisture);
     if (!isNaN(moistVal) && moistVal > 100) {
-      nextErrors.moisture = "Moisture cannot exceed 100%";
+      nextErrors.moisture = tx("Moisture cannot exceed 100%");
     }
 
     const omVal = Number(values.organic_matter);
     if (!isNaN(omVal) && omVal > 100) {
-      nextErrors.organic_matter = "Organic matter cannot exceed 100%";
+      nextErrors.organic_matter = tx("Organic matter cannot exceed 100%");
     }
 
     setErrors(nextErrors);
@@ -458,20 +459,20 @@ export default function AnalysisPage() {
       <div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-end">
         <div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-            <Cpu size={12} /> AI Soil Health Assessment
+            <Cpu size={12} /> {tx("AI Soil Health Assessment")}
           </span>
           <h2 className="mt-2 text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
-            New Field Soil Diagnostic
+            {tx("New Field Soil Diagnostic")}
           </h2>
           <p className="mt-1 text-sm text-slate-500">
-            Enter physical-chemical lab measurements or load a field scenario for instant crop suitability matching.
+            {tx("Enter laboratory measurements or capture soil photography for real-time crop & fertilizer advisories.")}
           </p>
         </div>
 
         {/* Quick Scenario Presets */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-bold text-slate-400 uppercase tracking-wider mr-1">
-            Presets:
+            {tx("Presets:")}
           </span>
           {presets.map((p) => (
             <button
@@ -481,7 +482,7 @@ export default function AnalysisPage() {
               className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-800 transition-all"
               title={p.desc}
             >
-              {p.name}
+              {tx(p.name)}
             </button>
           ))}
         </div>
@@ -498,13 +499,22 @@ export default function AnalysisPage() {
                 <p className="mt-1 text-xs text-emerald-700">
                   Data points and computer-vision features are indexed in PostgreSQL. You can view its full crop diagnostic report or download the printable A4 PDF.
                 </p>
-                {savedFusion?.cnn_soil_classification?.available && (
-                  <div className="mt-2.5 rounded-xl border border-indigo-200 bg-white/90 p-3 text-xs text-slate-800">
-                    <p className="font-bold text-indigo-800">
-                      CNN Physical Soil Grading ({savedFusion.cnn_soil_classification.backbone}):{" "}
-                      {savedFusion.cnn_soil_classification.prediction} (
-                      {Math.round((savedFusion.cnn_soil_classification.confidence || 0) * 100)}%)
-                    </p>
+                {(savedFusion?.ml_soil_fertility?.available || savedFusion?.cnn_soil_classification?.available) && (
+                  <div className="mt-2.5 rounded-xl border border-indigo-200 bg-white/90 p-3 text-xs text-slate-800 space-y-1">
+                    {savedFusion?.ml_soil_fertility?.available && (
+                      <p className="font-bold text-emerald-800">
+                        Soil Fertility ML ({savedFusion.ml_soil_fertility.algorithm}):{" "}
+                        {savedFusion.ml_soil_fertility.prediction} (
+                        {Math.round((savedFusion.ml_soil_fertility.confidence || 0) * 100)}%)
+                      </p>
+                    )}
+                    {savedFusion?.cnn_soil_classification?.available && (
+                      <p className="font-bold text-indigo-800">
+                        CNN Physical Soil Grading ({savedFusion.cnn_soil_classification.backbone}):{" "}
+                        {savedFusion.cnn_soil_classification.prediction} (
+                        {Math.round((savedFusion.cnn_soil_classification.confidence || 0) * 100)}%)
+                      </p>
+                    )}
                     {savedFusion.cross_modal_notes && savedFusion.cross_modal_notes.length > 0 && (
                       <p className="mt-1 text-[11px] text-slate-600">
                         {savedFusion.cross_modal_notes[0]}
@@ -602,7 +612,7 @@ export default function AnalysisPage() {
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            Photo-Only Physical Screening (No Lab Numbers)
+            {tx("Photo-Only Physical Screening (No Lab Numbers)")}
           </button>
         </div>
         {diagnosticMode === "full" && (
@@ -612,7 +622,7 @@ export default function AnalysisPage() {
             className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
           >
             <FileText size={14} />
-            <span>{shcOpen ? "Hide Soil Health Card Parser" : "Auto-Fill from Soil Health Card Text"}</span>
+            <span>{shcOpen ? tx("Close") : tx("Auto-Fill from Soil Health Card Text")}</span>
           </button>
         )}
       </div>
@@ -635,10 +645,10 @@ export default function AnalysisPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Paste Soil Health Card (SHC) or Probe Summary Text
+                {tx("Paste Soil Health Card / Lab Report Text")}
               </h3>
               <p className="text-xs text-slate-500">
-                Automatically extracts N, P, K, pH, Organic Matter (or converts Organic Carbon OC % × 1.724), and Moisture.
+                {tx("Paste any Government Soil Health Card (SHC) SMS, PDF text, or private soil lab report below. The system automatically extracts N, P, K (converting kg/ha to mg/kg if detected), pH, Organic Matter/Carbon, and Moisture.")}
               </p>
             </div>
             <button
@@ -648,7 +658,7 @@ export default function AnalysisPage() {
               }
               className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
             >
-              Insert Sample SHC Text
+              {tx("Sample Text")}
             </button>
           </div>
           <textarea
@@ -664,7 +674,7 @@ export default function AnalysisPage() {
               onClick={() => setShcOpen(false)}
               className="rounded-xl border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
             >
-              Cancel
+              {tx("Close")}
             </button>
             <button
               type="button"
@@ -672,7 +682,7 @@ export default function AnalysisPage() {
               disabled={!shcText.trim()}
               className="rounded-xl bg-[#174b35] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#103c2a] disabled:opacity-50"
             >
-              Parse &amp; Fill Form
+              {tx("Extract & Auto-Fill Form")}
             </button>
           </div>
         </div>
@@ -699,7 +709,7 @@ export default function AnalysisPage() {
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  Soil Texture (PSD CNN)
+                  {tx("Soil Texture (PSD CNN)")}
                 </button>
                 <button
                   type="button"
@@ -713,13 +723,11 @@ export default function AnalysisPage() {
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  Leaf NPK Deficiency CNN
+                  {tx("Leaf NPK Deficiency CNN")}
                 </button>
               </div>
               <p className="mt-2 text-xs text-slate-500">
-                {photoScreenTarget === "foliar"
-                  ? "Inspects crop leaf color & symptoms (Healthy vs Nitrogen N, Phosphorus P, or Potassium K deficiency) via ResNet-18 CNN + Grad-CAM without color-balance distortion."
-                  : "No NPK lab numbers required. Snap or upload a soil photo to run ResNet-18 physical grading, GrabCut foreground isolation, and PyTorch Grad-CAM."}
+                {tx("Upload or snap a soil or plant leaf photo for real-time PyTorch CNN screening — no manual N, P, K numbers required.")}
               </p>
 
               {cameraOpen ? (
@@ -760,7 +768,7 @@ export default function AnalysisPage() {
                     className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 p-6 text-center hover:border-emerald-500 hover:bg-emerald-50/30 transition-all"
                   >
                     <UploadCloud size={24} className="text-emerald-600" />
-                    <span className="mt-2 text-xs font-bold text-slate-700">Upload Photo</span>
+                    <span className="mt-2 text-xs font-bold text-slate-700">{tx("Upload Photo")}</span>
                   </button>
                   <button
                     type="button"
@@ -768,7 +776,7 @@ export default function AnalysisPage() {
                     className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 p-6 text-center hover:border-emerald-500 hover:bg-emerald-50/30 transition-all"
                   >
                     <Camera size={24} className="text-teal-600" />
-                    <span className="mt-2 text-xs font-bold text-slate-700">Live Camera</span>
+                    <span className="mt-2 text-xs font-bold text-slate-700">{tx("Use Live Camera")}</span>
                   </button>
                 </div>
               )}
@@ -807,10 +815,8 @@ export default function AnalysisPage() {
                 <Sparkles size={16} />
                 <span>
                   {screeningPhoto
-                    ? "Running CNN + Grad-CAM..."
-                    : photoScreenTarget === "foliar"
-                      ? "Screen Crop Leaf for NPK Deficiency"
-                      : "Analyze Soil Photo Now"}
+                    ? tx("Screening Photo...")
+                    : tx("Run AI Screening")}
                 </span>
               </button>
             </div>
@@ -965,13 +971,13 @@ export default function AnalysisPage() {
           <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
             <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
               <FileText size={16} className="text-emerald-600" />
-              1. Sample Identification
+              {tx("1. Sample Identification")}
             </h3>
 
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Sample ID <span className="text-rose-500">*</span>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  {tx("Sample ID")} <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
@@ -993,7 +999,7 @@ export default function AnalysisPage() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Farm / Field Name
+                  {tx("Farm / Field Name")}
                 </label>
                 <input
                   type="text"
@@ -1013,10 +1019,10 @@ export default function AnalysisPage() {
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
                 <Leaf size={16} className="text-emerald-600" />
-                2. Primary Macronutrients (NPK)
+                {tx("2. Primary Macronutrients (NPK)")}
               </h3>
               <span className="text-[11px] font-semibold text-slate-400">
-                Unit: mg/kg (ppm)
+                {tx("Unit: mg/kg (ppm)")}
               </span>
             </div>
 
@@ -1024,7 +1030,7 @@ export default function AnalysisPage() {
               {/* Nitrogen */}
               <div>
                 <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  <span>Nitrogen (N) *</span>
+                  <span>{tx("Nitrogen (N)")} *</span>
                   <span title="Available nitrogen (mg/kg). Drives vegetative leaf growth; optimal 100-160 mg/kg." className="text-slate-400 cursor-help">
                     <HelpCircle size={13} />
                   </span>
@@ -1046,7 +1052,7 @@ export default function AnalysisPage() {
                     mg/kg
                   </span>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">Target: 100–160</p>
+                <p className="mt-1 text-[11px] text-slate-400">{tx("Target:")} 100–160</p>
                 {errors.nitrogen && (
                   <p className="mt-0.5 text-xs text-rose-600">{errors.nitrogen}</p>
                 )}
@@ -1055,7 +1061,7 @@ export default function AnalysisPage() {
               {/* Phosphorus */}
               <div>
                 <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  <span>Phosphorus (P) *</span>
+                  <span>{tx("Phosphorus (P)")} *</span>
                   <span title="Available phosphorus (mg/kg). Essential for root development and flowering; optimal 30-60 mg/kg." className="text-slate-400 cursor-help">
                     <HelpCircle size={13} />
                   </span>
@@ -1077,7 +1083,7 @@ export default function AnalysisPage() {
                     mg/kg
                   </span>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">Target: 30–60</p>
+                <p className="mt-1 text-[11px] text-slate-400">{tx("Target:")} 30–60</p>
                 {errors.phosphorus && (
                   <p className="mt-0.5 text-xs text-rose-600">{errors.phosphorus}</p>
                 )}
@@ -1086,7 +1092,7 @@ export default function AnalysisPage() {
               {/* Potassium */}
               <div>
                 <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  <span>Potassium (K) *</span>
+                  <span>{tx("Potassium (K)")} *</span>
                   <span title="Exchangeable potassium (mg/kg). Regulates water uptake and drought resilience; optimal 80-140 mg/kg." className="text-slate-400 cursor-help">
                     <HelpCircle size={13} />
                   </span>
@@ -1108,7 +1114,7 @@ export default function AnalysisPage() {
                     mg/kg
                   </span>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">Target: 80–140</p>
+                <p className="mt-1 text-[11px] text-slate-400">{tx("Target:")} 80–140</p>
                 {errors.potassium && (
                   <p className="mt-0.5 text-xs text-rose-600">{errors.potassium}</p>
                 )}
@@ -1120,14 +1126,17 @@ export default function AnalysisPage() {
           <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
             <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
               <Scale size={16} className="text-teal-600" />
-              3. Soil Chemical Balance & Moisture
+              {tx("3. Soil Chemical Balance & Moisture")}
             </h3>
 
             <div className="mt-4 grid gap-4 sm:grid-cols-3">
               {/* Soil pH */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Soil pH (0 – 14) *
+                <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  <span>{tx("Soil pH (0 - 14)")} *</span>
+                  <span title="Soil acidity/alkalinity on 0-14 scale. Optimal 6.0-7.5 maximizes N, P, K, and micronutrient availability." className="text-slate-400 cursor-help">
+                    <HelpCircle size={13} />
+                  </span>
                 </label>
                 <div className="relative mt-1.5">
                   <input
@@ -1147,9 +1156,9 @@ export default function AnalysisPage() {
                 {/* pH Scale Gradient bar */}
                 <div className="mt-2 h-1.5 w-full rounded-full bg-gradient-to-r from-red-500 via-emerald-500 to-blue-600 opacity-80" />
                 <div className="flex justify-between text-[10px] text-slate-400 mt-0.5">
-                  <span>Acidic (&lt;6)</span>
+                  <span>{tx("Acidic (<6)")}</span>
                   <span className="text-emerald-600 font-semibold">6.0–7.5</span>
-                  <span>Alkaline (&gt;8)</span>
+                  <span>{tx("Alkaline (>7.5)")}</span>
                 </div>
                 {errors.ph && (
                   <p className="mt-0.5 text-xs text-rose-600">{errors.ph}</p>
@@ -1158,8 +1167,11 @@ export default function AnalysisPage() {
 
               {/* Organic Matter */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Organic Matter (%) *
+                <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  <span>{tx("Organic Matter (%)")} *</span>
+                  <span title="Humus & Soil Organic Matter % (or Organic Carbon % x 1.724). Drives microbial activity, water retention, and CEC; ideal > 2.5%." className="text-slate-400 cursor-help">
+                    <HelpCircle size={13} />
+                  </span>
                 </label>
                 <div className="relative mt-1.5">
                   <input
@@ -1178,7 +1190,7 @@ export default function AnalysisPage() {
                     %
                   </span>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">Ideal: &gt; 2.5%</p>
+                <p className="mt-1 text-[11px] text-slate-400">{tx("Ideal: > 2.5%")}</p>
                 {errors.organic_matter && (
                   <p className="mt-0.5 text-xs text-rose-600">
                     {errors.organic_matter}
@@ -1188,8 +1200,11 @@ export default function AnalysisPage() {
 
               {/* Moisture Content */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Moisture Content (%) *
+                <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  <span>{tx("Moisture Content (%)")} *</span>
+                  <span title="Volumetric/gravimetric soil water percentage. Controls root nutrient diffusion; optimal 18%-32% for most upland crops." className="text-slate-400 cursor-help">
+                    <HelpCircle size={13} />
+                  </span>
                 </label>
                 <div className="relative mt-1.5">
                   <input
@@ -1208,7 +1223,7 @@ export default function AnalysisPage() {
                     %
                   </span>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">Ideal: 18% – 32%</p>
+                <p className="mt-1 text-[11px] text-slate-400">{tx("Ideal: 18% - 32%")}</p>
                 {errors.moisture && (
                   <p className="mt-0.5 text-xs text-rose-600">{errors.moisture}</p>
                 )}
@@ -1221,10 +1236,10 @@ export default function AnalysisPage() {
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
                 <Camera size={16} className="text-emerald-600" />
-                4. Soil Visual Evidence (Optional)
+                {tx("4. Soil Visual Evidence (Optional)")}
               </h3>
               <span className="text-[11px] font-semibold text-slate-400">
-                JPEG / PNG up to 10MB
+                {tx("JPEG / PNG up to 10MB")}
               </span>
             </div>
 
@@ -1254,7 +1269,7 @@ export default function AnalysisPage() {
                       {(file.size / (1024 * 1024)).toFixed(2)} MB · {file.type}
                     </p>
                     <span className="inline-flex items-center gap-1 mt-1 text-[11px] font-bold text-emerald-700">
-                      <Check size={12} /> Ready for 224x224 CNN preprocessing
+                      <Check size={12} /> {tx("Ready for 224x224 CNN preprocessing")}
                     </span>
                   </div>
                   <button
@@ -1264,7 +1279,7 @@ export default function AnalysisPage() {
                       setPreview("");
                     }}
                     className="rounded-xl border border-rose-200 bg-white p-2 text-rose-600 hover:bg-rose-50"
-                    title="Remove attached image"
+                    title={tx("Remove attached image")}
                   >
                     <X size={16} />
                   </button>
@@ -1282,10 +1297,10 @@ export default function AnalysisPage() {
                     <UploadCloud size={24} />
                   </div>
                   <p className="mt-2 text-xs font-bold text-slate-700">
-                    Upload Soil Photograph
+                    {tx("Upload Soil Photograph")}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Click to browse files
+                    {tx("Click to browse files")}
                   </p>
                 </button>
 
@@ -1298,10 +1313,10 @@ export default function AnalysisPage() {
                     <Camera size={24} />
                   </div>
                   <p className="mt-2 text-xs font-bold text-slate-700">
-                    Use Live Camera
+                    {tx("Use Live Camera")}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Environment camera lens
+                    {tx("Environment camera lens")}
                   </p>
                 </button>
               </div>
@@ -1328,7 +1343,7 @@ export default function AnalysisPage() {
                 onClick={() => mobileCameraInputRef.current?.click()}
                 className="text-[11px] font-semibold text-teal-700 hover:underline"
               >
-                Or open native Android rear camera (capture=environment)
+                {tx("Or open native Android rear camera (capture=environment)")}
               </button>
             </div>
           </div>
@@ -1344,9 +1359,9 @@ export default function AnalysisPage() {
               <span>
                 {saving
                   ? progress > 0
-                    ? `Uploading Image (${progress}%)...`
-                    : "Saving Assessment..."
-                  : "Save Soil Assessment & Generate Advisory"}
+                    ? `${tx("Uploading Image")} (${progress}%)...`
+                    : tx("Saving Assessment...")
+                  : tx("Save Soil Assessment & Generate Advisory")}
               </span>
             </button>
 
@@ -1362,7 +1377,7 @@ export default function AnalysisPage() {
               }}
               className="rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-all"
             >
-              Reset
+              {tx("Reset")}
             </button>
           </div>
         </div>
@@ -1377,16 +1392,16 @@ export default function AnalysisPage() {
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-900 text-sm">
-                    Rule-Based Agronomic Advisory
+                    {tx("Rule-Based Agronomic Advisory")}
                   </h3>
                   <p className="text-[11px] text-slate-400">
-                    Threshold heuristics &amp; crop suitability (not ML probabilities)
+                    {tx("Threshold heuristics & crop suitability (not ML probabilities)")}
                   </p>
                 </div>
               </div>
               {evaluating && (
                 <span className="text-[10px] font-bold text-emerald-600 animate-pulse">
-                  Evaluating...
+                  {tx("Evaluating...")}
                 </span>
               )}
             </div>
@@ -1413,7 +1428,7 @@ export default function AnalysisPage() {
                 <div className="rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 p-5 text-white shadow-md">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                      Soil Health Index (SHI)
+                      {tx("Soil Health Index (SHI)")}
                     </span>
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
@@ -1426,7 +1441,7 @@ export default function AnalysisPage() {
                           : "bg-rose-500/20 text-rose-300 border border-rose-500/30"
                       }`}
                     >
-                      {liveAdvisory.rating}
+                      {translateTerm(liveAdvisory.rating)}
                     </span>
                   </div>
 
@@ -1457,13 +1472,13 @@ export default function AnalysisPage() {
                 {/* Specific Diagnostic Highlights */}
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                    Chemical Status Analysis
+                    {tx("Chemical Status Analysis")}
                   </p>
                   <div className="grid gap-2">
                     {/* pH */}
                     <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 text-xs">
                       <div className="flex justify-between font-bold text-slate-800">
-                        <span>Soil Reaction (pH {liveAdvisory.parameters.ph.value})</span>
+                        <span>{tx("Soil Reaction")} (pH {liveAdvisory.parameters.ph.value})</span>
                         <span
                           className={`font-semibold ${
                             liveAdvisory.parameters.ph.level === "optimal"
@@ -1473,7 +1488,7 @@ export default function AnalysisPage() {
                               : "text-rose-700"
                           }`}
                         >
-                          {liveAdvisory.parameters.ph.status}
+                          {translateTerm(liveAdvisory.parameters.ph.status)}
                         </span>
                       </div>
                       <p className="mt-1 text-slate-600 leading-relaxed text-[11px]">
@@ -1484,7 +1499,7 @@ export default function AnalysisPage() {
                     {/* Nitrogen */}
                     <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 text-xs">
                       <div className="flex justify-between font-bold text-slate-800">
-                        <span>Nitrogen ({liveAdvisory.parameters.nitrogen.value} mg/kg)</span>
+                        <span>{tx("Nitrogen (N)")} ({liveAdvisory.parameters.nitrogen.value} mg/kg)</span>
                         <span
                           className={`font-semibold ${
                             liveAdvisory.parameters.nitrogen.level === "optimal"
@@ -1492,7 +1507,7 @@ export default function AnalysisPage() {
                               : "text-rose-700"
                           }`}
                         >
-                          {liveAdvisory.parameters.nitrogen.status}
+                          {translateTerm(liveAdvisory.parameters.nitrogen.status)}
                         </span>
                       </div>
                       <p className="mt-1 text-slate-600 leading-relaxed text-[11px]">
@@ -1504,11 +1519,36 @@ export default function AnalysisPage() {
 
                 {/* Recommended Crops Ranking */}
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                    Target Crop Suitability (Top 3)
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                      {tx("Target Crop Suitability")}
+                    </p>
+                    <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[10px] font-bold">
+                      {(["all", "kharif", "rabi", "year-round"] as const).map((season) => (
+                        <button
+                          key={season}
+                          type="button"
+                          onClick={() => setCropSeasonFilter(season)}
+                          className={`rounded-md px-2 py-0.5 capitalize transition-colors ${
+                            cropSeasonFilter === season
+                              ? "bg-white text-emerald-800 shadow-2xs"
+                              : "text-slate-500 hover:text-slate-800"
+                          }`}
+                        >
+                          {season === "all" ? tx("All") : season === "kharif" ? tx("Kharif") : season === "rabi" ? tx("Rabi") : tx("Year-Round")}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div className="space-y-2.5">
-                    {liveAdvisory.crops.slice(0, 3).map((crop) => (
+                    {liveAdvisory.crops
+                      .filter(
+                        (crop) =>
+                          cropSeasonFilter === "all" ||
+                          crop.season.toLowerCase().includes(cropSeasonFilter),
+                      )
+                      .slice(0, 3)
+                      .map((crop) => (
                       <div
                         key={crop.id}
                         className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-2xs hover:border-emerald-300 transition-all"
@@ -1549,7 +1589,7 @@ export default function AnalysisPage() {
                 {/* Fertilizer Amendment Recommendation */}
                 <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
                   <p className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
-                    Calculated Fertilizer Application (kg/ha)
+                    {tx("Calculated Fertilizer Application")} (kg/ha)
                   </p>
                   <div className="grid grid-cols-3 gap-2 text-center text-xs">
                     <div className="rounded-lg bg-white p-2 border border-slate-200/80">
@@ -1582,6 +1622,28 @@ export default function AnalysisPage() {
                       <span className="text-[10px] text-slate-400 block">kg/ha</span>
                     </div>
                   </div>
+                  {liveAdvisory.fertilizer_recommendations.application_schedule &&
+                    liveAdvisory.fertilizer_recommendations.application_schedule.length > 0 && (
+                      <div className="mt-3 space-y-1.5 border-t border-slate-200/80 pt-2.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          {tx("Split Application Schedule")}
+                        </p>
+                        {liveAdvisory.fertilizer_recommendations.application_schedule.map((st) => (
+                          <div
+                            key={st.stage}
+                            className="rounded-lg bg-white px-2.5 py-1.5 border border-slate-200/70 text-[11px]"
+                          >
+                            <div className="flex justify-between font-bold text-slate-800">
+                              <span>{st.stage}</span>
+                              <span className="text-emerald-700">
+                                U {st.urea_kg_ha} · D {st.dap_kg_ha} · M {st.mop_kg_ha}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-500 mt-0.5">{st.timing}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                 </div>
               </div>
             ) : (
@@ -1590,10 +1652,10 @@ export default function AnalysisPage() {
                   <FlaskConical size={26} />
                 </div>
                 <h4 className="font-bold text-slate-800 text-sm">
-                  Awaiting Soil Data Input
+                  {tx("Awaiting Soil Data Input")}
                 </h4>
                 <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto leading-relaxed">
-                  Enter macronutrients, pH, and organic matter or choose a preset to trigger rule-based evaluation and ML classification.
+                  {tx("Enter macronutrients, pH, and organic matter or choose a preset to trigger rule-based evaluation and ML classification.")}
                 </p>
               </div>
             )}
@@ -1604,7 +1666,7 @@ export default function AnalysisPage() {
                 <div className="flex items-center gap-2">
                   <Cpu size={16} className="text-emerald-700" />
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    ML Soil Fertility Grade (HistGradientBoosting + SHAP)
+                    {tx("ML Soil Fertility Grade")} (HistGradientBoosting + SHAP)
                   </h4>
                 </div>
                 <span
@@ -1615,8 +1677,8 @@ export default function AnalysisPage() {
                   }`}
                 >
                   {(mlPrediction?.soil_fertility_prediction?.available ?? mlStatus?.soil_fertility_classifier?.available)
-                    ? `Trained v${mlPrediction?.soil_fertility_prediction?.model_version || mlStatus?.soil_fertility_classifier?.model_version || "1.0.0"}`
-                    : "Not Trained"}
+                    ? `v${mlPrediction?.soil_fertility_prediction?.model_version || mlStatus?.soil_fertility_classifier?.model_version || "1.0.0"}`
+                    : tx("Not Trained")}
                 </span>
               </div>
 
@@ -1624,11 +1686,11 @@ export default function AnalysisPage() {
                 <div className="mt-3 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 text-xs space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-slate-800">
-                      Predicted Grade:{" "}
-                      <span className="text-emerald-800">{mlPrediction.soil_fertility_prediction.prediction}</span>
+                      {tx("ML Soil Fertility Grade")}:{" "}
+                      <span className="text-emerald-800">{translateTerm(mlPrediction.soil_fertility_prediction.prediction)}</span>
                     </span>
                     <span className="font-bold text-emerald-700">
-                      {Math.round((mlPrediction.soil_fertility_prediction.confidence || 0) * 100)}% conf.
+                      {Math.round((mlPrediction.soil_fertility_prediction.confidence || 0) * 100)}%
                     </span>
                   </div>
 
@@ -1636,7 +1698,7 @@ export default function AnalysisPage() {
                     <div className="grid grid-cols-3 gap-1.5 text-[10px]">
                       {Object.entries(mlPrediction.soil_fertility_prediction.probabilities).map(([cls, prob]) => (
                         <div key={cls} className="rounded-lg bg-white/80 px-2 py-1 border border-emerald-100 text-center">
-                          <span className="block truncate font-semibold text-slate-600">{cls.replace(" Fertility", "")}</span>
+                          <span className="block truncate font-semibold text-slate-600">{translateTerm(cls)}</span>
                           <span className="font-bold text-slate-900">{Math.round(prob * 100)}%</span>
                         </div>
                       ))}
@@ -1646,7 +1708,7 @@ export default function AnalysisPage() {
                   {mlExplanation?.available && mlExplanation.soil_fertility_explanation && (
                     <div className="pt-2 border-t border-emerald-100 space-y-1.5">
                       <p className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
-                        TreeSHAP Feature Attributions (shap v{mlExplanation.shap_version || "0.54"})
+                        {tx("TreeSHAP Feature Attributions")} (shap v{mlExplanation.shap_version || "0.54"})
                       </p>
                       {mlExplanation.soil_fertility_explanation.top_drivers.map((drv) => {
                         const pct = Math.min(
@@ -1688,7 +1750,7 @@ export default function AnalysisPage() {
                 <div className="flex items-center gap-2">
                   <Cpu size={16} className="text-indigo-600" />
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    ML NPK Classifier (GradientBoosting)
+                    {tx("ML NPK Classifier (GradientBoosting)")}
                   </h4>
                 </div>
                 <span
@@ -1699,8 +1761,8 @@ export default function AnalysisPage() {
                   }`}
                 >
                   {(mlPrediction?.available ?? mlStatus?.available)
-                    ? `Trained v${mlPrediction?.model_version || mlStatus?.model_version || "1.0.0"}`
-                    : "Not Trained"}
+                    ? `v${mlPrediction?.model_version || mlStatus?.model_version || "1.0.0"}`
+                    : tx("Not Trained")}
                 </span>
               </div>
 

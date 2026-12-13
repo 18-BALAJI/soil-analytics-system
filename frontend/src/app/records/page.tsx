@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -13,17 +13,24 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Square,
   Trash2,
+  Volume2,
   X,
 } from "lucide-react";
 import DashboardLayout from "../components/DashboardLayout";
 import {
+  FullAssessmentResult,
   SoilAdvisory,
   SoilRecord,
+  advisoryApi,
+  assessmentsApi,
   soilRecordsApi,
 } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 
 function RecordsContent() {
+  const { lang, t, tx, translateTerm } = useI18n();
   const searchParams = useSearchParams();
   const [records, setRecords] = useState<SoilRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,7 +38,10 @@ function RecordsContent() {
   const [search, setSearch] = useState("");
   const [selectedRecord, setSelectedRecord] = useState<SoilRecord | null>(null);
   const [advisory, setAdvisory] = useState<SoilAdvisory | null>(null);
+  const [fullAssessment, setFullAssessment] = useState<FullAssessmentResult | null>(null);
   const [loadingAdvisory, setLoadingAdvisory] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [editSuccess, setEditSuccess] = useState(false);
   const [activeFilter, setActiveFilter] = useState<"all" | "optimal" | "acidic" | "alkaline">("all");
@@ -76,19 +86,66 @@ function RecordsContent() {
     };
   }, [search]);
 
-  // Load advisory when a record is selected
+  // Load advisory & full multimodal diagnostics when a record is selected
   async function openRecordModal(record: SoilRecord) {
     setSelectedRecord(record);
     setIsEditing(false);
     setEditSuccess(false);
+    setFullAssessment(null);
     setLoadingAdvisory(true);
     try {
-      const adv = await soilRecordsApi.advisory(record.id);
-      setAdvisory(adv);
-    } catch {
-      setAdvisory(null);
+      const [advRes, assessRes] = await Promise.allSettled([
+        soilRecordsApi.advisory(record.id),
+        assessmentsApi.get(record.id),
+      ]);
+      setAdvisory(advRes.status === "fulfilled" ? advRes.value : null);
+      setFullAssessment(assessRes.status === "fulfilled" ? assessRes.value : null);
     } finally {
       setLoadingAdvisory(false);
+    }
+  }
+
+  async function toggleSpeakRecord() {
+    if (!selectedRecord) return;
+    if (speaking) {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      audioRef.current?.pause();
+      setSpeaking(false);
+      return;
+    }
+    setSpeaking(true);
+    try {
+      const res = await advisoryApi.speak({
+        nitrogen: selectedRecord.nitrogen,
+        phosphorus: selectedRecord.phosphorus,
+        potassium: selectedRecord.potassium,
+        ph: selectedRecord.ph,
+        organic_matter: selectedRecord.organic_matter,
+        moisture: selectedRecord.moisture,
+        language: lang,
+      });
+      if (res.audio_base64 && res.mime_type) {
+        const audio = new Audio(`data:${res.mime_type};base64,${res.audio_base64}`);
+        audioRef.current = audio;
+        audio.onended = () => setSpeaking(false);
+        audio.onerror = () => setSpeaking(false);
+        await audio.play();
+        return;
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(res.text);
+        utter.lang = res.language_code;
+        utter.onend = () => setSpeaking(false);
+        utter.onerror = () => setSpeaking(false);
+        window.speechSynthesis.speak(utter);
+        return;
+      }
+      setSpeaking(false);
+    } catch {
+      setSpeaking(false);
     }
   }
 
@@ -188,7 +245,7 @@ function RecordsContent() {
             className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all disabled:opacity-50"
           >
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            <span>Sync</span>
+            <span>{tx("Sync")}</span>
           </button>
 
           <a
@@ -197,7 +254,7 @@ function RecordsContent() {
             className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all"
           >
             <FileSpreadsheet size={15} className="text-emerald-600" />
-            <span>Download CSV</span>
+            <span>{tx("Download CSV")}</span>
           </a>
 
           <Link
@@ -205,7 +262,7 @@ function RecordsContent() {
             className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-emerald-600/20 hover:from-emerald-700 hover:to-teal-700 transition-all"
           >
             <Plus size={16} />
-            <span>New Assessment</span>
+            <span>{tx("New Assessment")}</span>
           </Link>
         </div>
       </div>
@@ -242,7 +299,7 @@ function RecordsContent() {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by Sample ID or Farm name..."
+            placeholder={tx("Search by Sample ID or Farm Field...")}
             className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-4 py-2.5 text-sm font-medium outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 shadow-2xs transition-all"
           />
         </div>
@@ -250,13 +307,13 @@ function RecordsContent() {
         {/* Filter Chips */}
         <div className="flex items-center gap-1.5 self-start sm:self-auto overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
           <span className="text-xs font-bold text-slate-400 uppercase tracking-wider mr-1">
-            Filter:
+            {tx("Filter:")}
           </span>
           {[
-            { id: "all", label: `All (${records.length})` },
-            { id: "optimal", label: "Optimal pH" },
-            { id: "acidic", label: "Acidic (<6)" },
-            { id: "alkaline", label: "Alkaline (>7.5)" },
+            { id: "all", label: `${tx("All")} (${records.length})` },
+            { id: "optimal", label: tx("Optimal pH") },
+            { id: "acidic", label: tx("Acidic (<6)") },
+            { id: "alkaline", label: tx("Alkaline (>7.5)") },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -280,26 +337,26 @@ function RecordsContent() {
           <div className="py-20 text-center">
             <RefreshCw size={28} className="mx-auto text-emerald-600 animate-spin" />
             <p className="mt-3 text-sm font-semibold text-slate-700">
-              Fetching soil records...
+              {tx("Fetching soil records...")}
             </p>
           </div>
         ) : filteredRecords.length === 0 ? (
           <div className="py-20 text-center">
             <FlaskConical size={32} className="mx-auto text-slate-300" />
             <p className="mt-2 text-sm font-bold text-slate-700">
-              {search ? "No records match your query" : "No Soil Records Stored"}
+              {search ? tx("No records match your query") : tx("No Soil Records Stored")}
             </p>
             <p className="mt-1 text-xs text-slate-400 max-w-sm mx-auto">
               {search
-                ? "Try clearing the search input or choosing a different filter."
-                : "Create your first soil assessment to begin tracking field health."}
+                ? tx("Try clearing the search input or choosing a different filter.")
+                : tx("Create your first soil assessment to begin tracking field health.")}
             </p>
             <Link
               href="/analysis"
               className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
             >
               <Plus size={14} />
-              <span>Create Assessment</span>
+              <span>{tx("Create Assessment")}</span>
             </Link>
           </div>
         ) : (
@@ -307,14 +364,14 @@ function RecordsContent() {
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50/75 border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="py-3.5 px-6">Sample ID</th>
-                  <th className="py-3.5 px-6">Farm / Field</th>
-                  <th className="py-3.5 px-6">NPK (mg/kg)</th>
-                  <th className="py-3.5 px-6">pH Status</th>
-                  <th className="py-3.5 px-6">Organic Matter</th>
-                  <th className="py-3.5 px-6">Moisture</th>
-                  <th className="py-3.5 px-6">Recorded Date</th>
-                  <th className="py-3.5 px-6 text-right">Actions</th>
+                  <th className="py-3.5 px-6">{tx("Sample ID")}</th>
+                  <th className="py-3.5 px-6">{tx("Farm / Field")}</th>
+                  <th className="py-3.5 px-6">{tx("NPK (mg/kg)")}</th>
+                  <th className="py-3.5 px-6">{tx("pH Status")}</th>
+                  <th className="py-3.5 px-6">{tx("Organic Matter")}</th>
+                  <th className="py-3.5 px-6">{tx("Moisture")}</th>
+                  <th className="py-3.5 px-6">{tx("Recorded Date")}</th>
+                  <th className="py-3.5 px-6 text-right">{tx("Actions")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -362,10 +419,10 @@ function RecordsContent() {
                         >
                           {record.ph.toFixed(1)} pH ·{" "}
                           {isOptimalPh
-                            ? "Optimal"
+                            ? tx("Optimal")
                             : record.ph < 6.0
-                            ? "Acidic"
-                            : "Alkaline"}
+                            ? tx("Acidic")
+                            : tx("Alkaline")}
                         </span>
                       </td>
                       <td className="py-4 px-6 text-slate-700 font-semibold">
@@ -375,7 +432,7 @@ function RecordsContent() {
                         {record.moisture}%
                       </td>
                       <td className="py-4 px-6 text-slate-400 text-xs">
-                        {new Date(record.created_at).toLocaleDateString("en-IN", {
+                        {new Date(record.created_at).toLocaleDateString(lang === "en" ? "en-IN" : lang, {
                           month: "short",
                           day: "numeric",
                           year: "numeric",
@@ -387,10 +444,10 @@ function RecordsContent() {
                             type="button"
                             onClick={() => openRecordModal(record)}
                             className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-emerald-700 shadow-2xs"
-                            title="View AI Advisory & Details"
+                            title={tx("Advisory")}
                           >
                             <Eye size={13} />
-                            <span>Advisory</span>
+                            <span>{tx("Advisory")}</span>
                           </button>
                           <button
                             type="button"
@@ -419,25 +476,37 @@ function RecordsContent() {
             <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-6 py-4">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                  Soil Diagnostic Report
+                  {tx("Soil Diagnostic Report")}
                 </span>
                 <h3 className="text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
-                  Sample {selectedRecord.sample_code}
+                  {selectedRecord.sample_code}
                   {loadingAdvisory && (
                     <span className="text-xs font-normal text-emerald-600 animate-pulse">
-                      (Evaluating...)
+                      ({tx("Evaluating...")})
                     </span>
                   )}
                 </h3>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void toggleSpeakRecord()}
+                  className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all ${
+                    speaking
+                      ? "bg-rose-600 text-white"
+                      : "border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                  }`}
+                >
+                  {speaking ? <Square size={12} /> : <Volume2 size={13} />}
+                  <span>{speaking ? t("stop_audio") : t("listen_advisory")}</span>
+                </button>
                 <a
                   href={soilRecordsApi.reportPdfUrl(selectedRecord.id)}
                   download
                   className="flex items-center gap-1.5 rounded-xl bg-[#174b35] px-3 py-2 text-xs font-semibold text-white hover:bg-[#103c2a] transition-all"
                 >
                   <FileSpreadsheet size={13} />
-                  <span>PDF Report</span>
+                  <span>{tx("PDF Report")}</span>
                 </a>
                 <button
                   type="button"
@@ -449,7 +518,7 @@ function RecordsContent() {
                   }`}
                 >
                   <Pencil size={13} />
-                  <span>{isEditing ? "Cancel Edit" : "Edit Values"}</span>
+                  <span>{isEditing ? tx("Cancel Edit") : tx("Edit Values")}</span>
                 </button>
                 <button
                   type="button"
@@ -474,7 +543,7 @@ function RecordsContent() {
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase">
-                        Sample ID
+                        {tx("Sample ID")}
                       </label>
                       <input
                         name="sample_code"
@@ -485,7 +554,7 @@ function RecordsContent() {
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase">
-                        Farm / Field
+                        {tx("Farm / Field")}
                       </label>
                       <input
                         name="farm_field"
@@ -495,7 +564,7 @@ function RecordsContent() {
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase">
-                        Nitrogen (mg/kg)
+                        {tx("Nitrogen (N)")} (mg/kg)
                       </label>
                       <input
                         name="nitrogen"
@@ -508,7 +577,7 @@ function RecordsContent() {
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase">
-                        Phosphorus (mg/kg)
+                        {tx("Phosphorus (P)")} (mg/kg)
                       </label>
                       <input
                         name="phosphorus"
@@ -521,7 +590,7 @@ function RecordsContent() {
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase">
-                        Potassium (mg/kg)
+                        {tx("Potassium (K)")} (mg/kg)
                       </label>
                       <input
                         name="potassium"
@@ -534,7 +603,7 @@ function RecordsContent() {
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase">
-                        Soil pH (0 – 14)
+                        {tx("Soil pH (0 - 14)")}
                       </label>
                       <input
                         name="ph"
@@ -547,7 +616,7 @@ function RecordsContent() {
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase">
-                        Organic Matter (%)
+                        {tx("Organic Matter (%)")}
                       </label>
                       <input
                         name="organic_matter"
@@ -560,7 +629,7 @@ function RecordsContent() {
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase">
-                        Moisture Content (%)
+                        {tx("Moisture Content (%)")}
                       </label>
                       <input
                         name="moisture"
@@ -576,7 +645,7 @@ function RecordsContent() {
                     type="submit"
                     className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white hover:bg-emerald-700 shadow-sm"
                   >
-                    Save Changes & Re-evaluate
+                    {tx("Save Changes & Re-evaluate")}
                   </button>
                 </form>
               ) : (
@@ -588,7 +657,7 @@ function RecordsContent() {
                       <div className="flex items-center justify-between">
                         <div>
                           <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                            Soil Health Index (SHI)
+                            {tx("Soil Health Index (SHI)")}
                           </span>
                           <div className="mt-1 flex items-baseline gap-2">
                             <span className="text-4xl font-extrabold">
@@ -606,48 +675,76 @@ function RecordsContent() {
                               : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
                           }`}
                         >
-                          {advisory.rating}
+                          {translateTerm(advisory.rating)}
                         </span>
                       </div>
+                    </div>
+                  )}
+
+                  {(fullAssessment?.ml_soil_fertility?.available ||
+                    fullAssessment?.cnn_soil_classification?.available) && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {fullAssessment?.ml_soil_fertility?.available && (
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-xs">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
+                            {tx("ML Soil Fertility Grade")} ({fullAssessment.ml_soil_fertility.algorithm})
+                          </span>
+                          <p className="mt-1 text-sm font-extrabold text-slate-900">
+                            {translateTerm(fullAssessment.ml_soil_fertility.prediction)} (
+                            {Math.round((fullAssessment.ml_soil_fertility.confidence || 0) * 100)}%)
+                          </p>
+                        </div>
+                      )}
+                      {fullAssessment?.cnn_soil_classification?.available && (
+                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 text-xs">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 block">
+                            {tx("PyTorch CNN Physical Soil Grading")} ({fullAssessment.cnn_soil_classification.backbone})
+                          </span>
+                          <p className="mt-1 text-sm font-extrabold text-slate-900">
+                            {translateTerm(fullAssessment.cnn_soil_classification.prediction)} (
+                            {Math.round((fullAssessment.cnn_soil_classification.confidence || 0) * 100)}%)
+                          </p>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {/* Nutrients Breakdown Grid */}
                   <div>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-                      Recorded Parameters & Diagnostic Feedback
+                      {tx("Recorded Parameters & Diagnostic Feedback")}
                     </h4>
                     <div className="grid gap-3 sm:grid-cols-3">
                       {[
                         {
-                          label: "Soil pH",
+                          label: "pH",
                           val: selectedRecord.ph,
-                          desc: advisory?.parameters.ph.status || "Recorded",
+                          desc: translateTerm(advisory?.parameters.ph.status),
                         },
                         {
-                          label: "Nitrogen (N)",
+                          label: tx("Nitrogen (N)"),
                           val: `${selectedRecord.nitrogen} mg/kg`,
-                          desc: advisory?.parameters.nitrogen.status || "Recorded",
+                          desc: translateTerm(advisory?.parameters.nitrogen.status),
                         },
                         {
-                          label: "Phosphorus (P)",
+                          label: tx("Phosphorus (P)"),
                           val: `${selectedRecord.phosphorus} mg/kg`,
-                          desc: advisory?.parameters.phosphorus.status || "Recorded",
+                          desc: translateTerm(advisory?.parameters.phosphorus.status),
                         },
                         {
-                          label: "Potassium (K)",
+                          label: tx("Potassium (K)"),
                           val: `${selectedRecord.potassium} mg/kg`,
-                          desc: advisory?.parameters.potassium.status || "Recorded",
+                          desc: translateTerm(advisory?.parameters.potassium.status),
                         },
                         {
-                          label: "Organic Matter",
+                          label: tx("Organic Matter"),
                           val: `${selectedRecord.organic_matter}%`,
-                          desc: advisory?.parameters.organic_matter.status || "Recorded",
+                          desc: translateTerm(advisory?.parameters.organic_matter.status),
                         },
                         {
-                          label: "Moisture Content",
+                          label: tx("Moisture"),
                           val: `${selectedRecord.moisture}%`,
-                          desc: advisory?.parameters.moisture.status || "Recorded",
+                          desc: translateTerm(advisory?.parameters.moisture.status),
                         },
                       ].map((item) => (
                         <div
@@ -672,7 +769,7 @@ function RecordsContent() {
                   {advisory && advisory.crops.length > 0 && (
                     <div>
                       <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-                        AI Recommended Crops
+                        {tx("AI Recommended Crops")}
                       </h4>
                       <div className="space-y-3">
                         {advisory.crops.slice(0, 4).map((crop) => (
@@ -701,7 +798,7 @@ function RecordsContent() {
                               {crop.description}
                             </p>
                             <p className="mt-2 text-xs font-medium text-emerald-800 bg-emerald-50/60 p-2 rounded-lg border border-emerald-100">
-                              <span className="font-bold">Fertilizer Plan: </span>
+                              <span className="font-bold">{tx("Fertilizer Plan")}: </span>
                               {crop.fertilizer_plan}
                             </p>
                           </div>
@@ -720,6 +817,7 @@ function RecordsContent() {
 }
 
 export default function RecordsPage() {
+  const { tx } = useI18n();
   return (
     <Suspense
       fallback={
@@ -727,7 +825,7 @@ export default function RecordsPage() {
           <div className="py-24 text-center">
             <RefreshCw size={28} className="mx-auto text-emerald-600 animate-spin" />
             <p className="mt-3 text-sm font-semibold text-slate-600">
-              Loading soil records repository...
+              {tx("Fetching soil records...")}
             </p>
           </div>
         </DashboardLayout>

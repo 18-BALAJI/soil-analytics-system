@@ -44,7 +44,7 @@ import {
 import { useI18n } from "../lib/i18n";
 
 export default function DashboardPage() {
-  const { t } = useI18n();
+  const { t, tx, translateTerm, lang } = useI18n();
   const [records, setRecords] = useState<SoilRecord[]>([]);
   const [images, setImages] = useState<SoilImage[]>([]);
   const [summary, setSummary] = useState<SoilSummary | null>(null);
@@ -139,19 +139,19 @@ export default function DashboardPage() {
   const npkChartData = summary?.total_records
     ? [
         {
-          nutrient: "Nitrogen (N)",
+          nutrient: tx("Nitrogen (N)"),
           current: summary.average_nitrogen ?? 0,
           ideal: 140,
           unit: "mg/kg",
         },
         {
-          nutrient: "Phosphorus (P)",
+          nutrient: tx("Phosphorus (P)"),
           current: summary.average_phosphorus ?? 0,
           ideal: 45,
           unit: "mg/kg",
         },
         {
-          nutrient: "Potassium (K)",
+          nutrient: tx("Potassium (K)"),
           current: summary.average_potassium ?? 0,
           ideal: 100,
           unit: "mg/kg",
@@ -177,8 +177,13 @@ export default function DashboardPage() {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-              <Sparkles size={12} /> Rule-Based Advisory Active
+              <Sparkles size={12} /> {tx("Rule-Based Advisory Active")}
             </span>
+            {mlStatus?.soil_fertility_classifier?.available && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                {tx("Soil Fertility ML + SHAP")}: v{mlStatus.soil_fertility_classifier.model_version}
+              </span>
+            )}
             {mlStatus && (
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
@@ -187,10 +192,10 @@ export default function DashboardPage() {
                     : "bg-amber-100 text-amber-800"
                 }`}
               >
-                ML NPK Model:{" "}
+                {tx("NPK ML Classifier")}:{" "}
                 {mlStatus.available
                   ? `v${mlStatus.model_version}`
-                  : mlStatus.status}
+                  : tx(mlStatus.status)}
               </span>
             )}
           </div>
@@ -211,7 +216,7 @@ export default function DashboardPage() {
             title="Refresh telemetry"
           >
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
-            <span>Sync</span>
+            <span>{tx("Sync")}</span>
           </button>
 
           <a
@@ -220,7 +225,7 @@ export default function DashboardPage() {
             className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-all"
           >
             <FileSpreadsheet size={15} className="text-emerald-600" />
-            <span>Export CSV</span>
+            <span>{tx("Export CSV")}</span>
           </a>
 
           <Link
@@ -228,7 +233,7 @@ export default function DashboardPage() {
             className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-emerald-600/20 hover:from-emerald-700 hover:to-teal-700 transition-all"
           >
             <Plus size={16} />
-            <span>New Soil Test</span>
+            <span>{tx("New Soil Test")}</span>
           </Link>
         </div>
       </div>
@@ -260,7 +265,7 @@ export default function DashboardPage() {
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm hover:shadow-md transition-all">
           <div className="flex items-center justify-between">
             <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Total Test Samples
+              {tx("Total Test Samples")}
             </p>
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
               <FlaskConical size={20} />
@@ -270,11 +275,11 @@ export default function DashboardPage() {
             <span className="text-3xl font-extrabold text-slate-900 tracking-tight">
               {loading ? "—" : totalCount}
             </span>
-            <span className="text-xs font-medium text-slate-500">samples</span>
+            <span className="text-xs font-medium text-slate-500">{tx("samples")}</span>
           </div>
           <div className="mt-3 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-3">
-            <span>Verified in PostgreSQL</span>
-            <span className="font-semibold text-emerald-600">100% indexed</span>
+            <span>{tx("Verified in PostgreSQL")}</span>
+            <span className="font-semibold text-emerald-600">{tx("100% indexed")}</span>
           </div>
         </div>
 
@@ -282,7 +287,7 @@ export default function DashboardPage() {
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm hover:shadow-md transition-all">
           <div className="flex items-center justify-between">
             <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Average Soil pH
+              {tx("Average Soil pH")}
             </p>
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 text-teal-600">
               <Activity size={20} />
@@ -295,11 +300,11 @@ export default function DashboardPage() {
             <span
               className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${phColor}`}
             >
-              {phCategory}
+              {tx(phCategory)}
             </span>
           </div>
           <div className="mt-3 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-3">
-            <span>Ideal range</span>
+            <span>{tx("Ideal range")}</span>
             <span className="font-semibold text-slate-700">6.0 – 7.5 pH</span>
           </div>
         </div>
@@ -308,7 +313,7 @@ export default function DashboardPage() {
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm hover:shadow-md transition-all">
           <div className="flex items-center justify-between">
             <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Macronutrient Mean (N-P-K)
+              {tx("Macronutrient Mean (N-P-K)")}
             </p>
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
               <Leaf size={20} />
@@ -320,8 +325,8 @@ export default function DashboardPage() {
             <span className="rounded-lg bg-slate-100 px-2 py-1">K: {avgK}</span>
           </div>
           <div className="mt-3 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-3">
-            <span>Standard unit</span>
-            <span className="font-semibold text-slate-700">mg/kg soil</span>
+            <span>{tx("Standard unit")}</span>
+            <span className="font-semibold text-slate-700">{tx("mg/kg soil")}</span>
           </div>
         </div>
 
@@ -329,7 +334,7 @@ export default function DashboardPage() {
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm hover:shadow-md transition-all">
           <div className="flex items-center justify-between">
             <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Imagery & Moisture
+              {tx("Imagery & Moisture")}
             </p>
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
               <Camera size={20} />
@@ -340,20 +345,20 @@ export default function DashboardPage() {
               <span className="text-3xl font-extrabold text-slate-900 tracking-tight">
                 {loading ? "—" : images.length}
               </span>
-              <span className="text-xs font-medium text-slate-500">photos</span>
+              <span className="text-xs font-medium text-slate-500">{tx("photos")}</span>
             </div>
             <div className="text-right text-xs">
               <span className="font-bold text-slate-700">{avgMoist}%</span>
-              <span className="text-slate-400 block text-[10px]">Avg Moisture</span>
+              <span className="text-slate-400 block text-[10px]">{tx("Avg Moisture")}</span>
             </div>
           </div>
           <div className="mt-3 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-3">
-            <span>Preprocessed 224x224</span>
+            <span>{tx("Preprocessed 224x224")}</span>
             <Link
               href="/images"
               className="font-semibold text-sky-600 hover:text-sky-700 flex items-center gap-0.5"
             >
-              Gallery &rarr;
+              {tx("Gallery")} &rarr;
             </Link>
           </div>
         </div>
@@ -367,14 +372,14 @@ export default function DashboardPage() {
             <div>
               <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
                 <BarChart3 size={18} className="text-emerald-600" />
-                Macronutrient Benchmark Comparison
+                {tx("Macronutrient Benchmark Comparison")}
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Current field average vs. ideal baseline targets for fertile soil
+                {tx("Current field average vs. ideal baseline targets for fertile soil")}
               </p>
             </div>
             <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-600">
-              NPK Analysis
+              {tx("NPK Analysis")}
             </span>
           </div>
 
@@ -411,13 +416,13 @@ export default function DashboardPage() {
                   />
                   <Bar
                     dataKey="current"
-                    name="Current Mean (mg/kg)"
+                    name={tx("Current Mean (mg/kg)")}
                     fill="#059669"
                     radius={[6, 6, 0, 0]}
                   />
                   <Bar
                     dataKey="ideal"
-                    name="Agronomic Target"
+                    name={tx("Agronomic Target")}
                     fill="#94a3b8"
                     radius={[6, 6, 0, 0]}
                   />
@@ -428,10 +433,10 @@ export default function DashboardPage() {
             <div className="py-20 text-center">
               <FlaskConical size={32} className="mx-auto text-slate-300" />
               <p className="mt-2 text-sm font-semibold text-slate-600">
-                No Nutrient Telemetry Available
+                {tx("No macronutrient records available yet.")}
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                Submit a new soil assessment to render the NPK benchmark chart.
+                {tx("Add your first sample to plot live benchmarks.")}
               </p>
             </div>
           )}
@@ -443,14 +448,14 @@ export default function DashboardPage() {
             <div>
               <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
                 <TrendingUp size={18} className="text-teal-600" />
-                Soil pH & Moisture Curve
+                {tx("Soil pH & Moisture Curve")}
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Tracking chemical reaction trends across recent field samples
+                {tx("Tracking chemical reaction trends across recent field samples")}
               </p>
             </div>
             <span className="rounded-md bg-teal-50 px-2 py-1 text-[10px] font-bold text-teal-700">
-              Optimal: 6.0 – 7.5
+              {tx("Optimal: 6.0 - 7.5")}
             </span>
           </div>
 
@@ -491,7 +496,7 @@ export default function DashboardPage() {
                     stroke="#10b981"
                     strokeDasharray="4 4"
                     label={{
-                      value: "Min Ideal (6.0)",
+                      value: tx("Min Ideal (6.0)"),
                       fill: "#10b981",
                       fontSize: 10,
                       position: "insideBottomLeft",
@@ -502,7 +507,7 @@ export default function DashboardPage() {
                     stroke="#047857"
                     strokeDasharray="4 4"
                     label={{
-                      value: "Max Ideal (7.5)",
+                      value: tx("Max Ideal (7.5)"),
                       fill: "#047857",
                       fontSize: 10,
                       position: "insideTopLeft",
@@ -511,7 +516,7 @@ export default function DashboardPage() {
                   <Line
                     type="monotone"
                     dataKey="ph"
-                    name="pH Level"
+                    name={tx("pH Level")}
                     stroke="#0d9488"
                     strokeWidth={2.5}
                     dot={{ fill: "#0d9488", strokeWidth: 2, r: 4 }}
@@ -524,10 +529,10 @@ export default function DashboardPage() {
             <div className="py-20 text-center">
               <Activity size={32} className="mx-auto text-slate-300" />
               <p className="mt-2 text-sm font-semibold text-slate-600">
-                No pH Trend Data Recorded
+                {tx("No pH data recorded yet.")}
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                Log field data to visualize temporal and spatial pH shifts.
+                {tx("Add your first sample to plot live benchmarks.")}
               </p>
             </div>
           )}
@@ -547,7 +552,7 @@ export default function DashboardPage() {
             </div>
             <div className="flex items-center gap-2">
               <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700">
-                Samples: {trends.sample_count}
+                {tx("Samples")}: {trends.sample_count}
               </span>
               <span
                 className={`rounded-full px-3 py-1 text-xs font-bold ${
@@ -558,7 +563,7 @@ export default function DashboardPage() {
                     : "bg-emerald-100 text-emerald-800"
                 }`}
               >
-                Risk Index: {trends.degradation_risk_index ?? "—"} / 100 · {trends.risk_level}
+                {tx("Risk Index")}: {trends.degradation_risk_index ?? "—"} / 100 · {translateTerm(trends.risk_level)}
               </span>
             </div>
           </div>
@@ -568,16 +573,23 @@ export default function DashboardPage() {
               {(["nitrogen", "phosphorus", "potassium", "ph", "organic_matter", "moisture"] as const).map((metric) => {
                 const item = trends.trends[metric];
                 if (!item) return null;
+                const metricLabel =
+                  metric === "nitrogen" ? tx("Nitrogen (N)")
+                  : metric === "phosphorus" ? tx("Phosphorus (P)")
+                  : metric === "potassium" ? tx("Potassium (K)")
+                  : metric === "ph" ? "pH"
+                  : metric === "organic_matter" ? tx("Organic Matter")
+                  : tx("Moisture");
                 return (
                   <div key={metric} className="rounded-xl border border-slate-200/70 bg-slate-50/70 p-3">
                     <span className="text-[11px] font-bold uppercase text-slate-400 block">
-                      {metric.replace("_", " ")}
+                      {metricLabel}
                     </span>
                     <span className="text-base font-extrabold text-slate-900 mt-0.5 block">
                       {item.latest}
                     </span>
                     <span className="text-[11px] text-slate-500 block mt-1">
-                      Next est: <strong className="text-slate-800">{item.projected_next}</strong>
+                      {tx("Next est")}: <strong className="text-slate-800">{item.projected_next}</strong>
                     </span>
                     <span
                       className={`text-[10px] font-bold uppercase mt-0.5 inline-block ${
@@ -588,7 +600,7 @@ export default function DashboardPage() {
                           : "text-slate-500"
                       }`}
                     >
-                      {item.direction} ({item.slope_per_sample >= 0 ? "+" : ""}{item.slope_per_sample}/test)
+                      {translateTerm(item.direction)} ({item.slope_per_sample >= 0 ? "+" : ""}{item.slope_per_sample})
                     </span>
                   </div>
                 );
@@ -598,7 +610,7 @@ export default function DashboardPage() {
 
           {trends.recommendations.length > 0 && (
             <div className="mt-4 rounded-xl bg-emerald-50/60 border border-emerald-100 p-3 text-xs text-emerald-950">
-              <strong className="font-bold">Trend Guidance: </strong>
+              <strong className="font-bold">{tx("Trend Guidance")}: </strong>
               {trends.recommendations.join(" ")}
             </div>
           )}
@@ -610,38 +622,38 @@ export default function DashboardPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 p-6 gap-3">
           <div>
             <h3 className="font-bold text-slate-900 text-base">
-              Recent Soil Assessments
+              {tx("Recent Laboratory Assessments")}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Latest soil nutrient tests saved in the central database
+              {tx("Latest 5 analytical records persisted in relational storage")}
             </p>
           </div>
           <Link
             href="/records"
             className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-800"
           >
-            <span>View All Historical Records</span>
+            <span>{tx("View All Records")}</span>
             <ArrowRight size={14} />
           </Link>
         </div>
 
         {records.length === 0 ? (
           <div className="py-16 text-center text-sm text-slate-400">
-            {loading ? "Loading soil records..." : "No soil assessments recorded yet."}
+            {loading ? tx("Fetching soil records...") : tx("No soil assessments found. Begin a new test to generate insights.")}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50/75 border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="py-3.5 px-6">Sample ID</th>
-                  <th className="py-3.5 px-6">Farm / Field</th>
-                  <th className="py-3.5 px-6">N-P-K (mg/kg)</th>
-                  <th className="py-3.5 px-6">pH Status</th>
-                  <th className="py-3.5 px-6">Organic Matter</th>
-                  <th className="py-3.5 px-6">Moisture</th>
-                  <th className="py-3.5 px-6">Date</th>
-                  <th className="py-3.5 px-6 text-right">Action</th>
+                  <th className="py-3.5 px-6">{tx("Sample ID")}</th>
+                  <th className="py-3.5 px-6">{tx("Field / Location")}</th>
+                  <th className="py-3.5 px-6">{tx("NPK (mg/kg)")}</th>
+                  <th className="py-3.5 px-6">{tx("pH Status")}</th>
+                  <th className="py-3.5 px-6">{tx("Organic Matter")}</th>
+                  <th className="py-3.5 px-6">{tx("Moisture")}</th>
+                  <th className="py-3.5 px-6">{tx("Recorded Date")}</th>
+                  <th className="py-3.5 px-6 text-right">{tx("Actions")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -688,10 +700,10 @@ export default function DashboardPage() {
                         >
                           {record.ph.toFixed(1)} pH ·{" "}
                           {isOptimalPh
-                            ? "Optimal"
+                            ? tx("Optimal")
                             : record.ph < 6.0
-                            ? "Acidic"
-                            : "Alkaline"}
+                            ? tx("Acidic")
+                            : tx("Alkaline")}
                         </span>
                       </td>
                       <td className="py-4 px-6 text-slate-600 font-semibold">
@@ -701,7 +713,7 @@ export default function DashboardPage() {
                         {record.moisture}%
                       </td>
                       <td className="py-4 px-6 text-slate-400 text-xs">
-                        {new Date(record.created_at).toLocaleDateString("en-IN", {
+                        {new Date(record.created_at).toLocaleDateString(lang === "en" ? "en-IN" : lang, {
                           month: "short",
                           day: "numeric",
                           year: "numeric",
@@ -713,7 +725,7 @@ export default function DashboardPage() {
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-emerald-700 shadow-2xs"
                         >
                           <Eye size={13} />
-                          <span>Advisory</span>
+                          <span>{tx("Advisory")}</span>
                         </Link>
                       </td>
                     </tr>

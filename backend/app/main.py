@@ -20,7 +20,11 @@ from fastapi import Request
 from sqlalchemy import text
 from backend.app.core.database import SessionLocal
 from backend.app.core.config import settings
-from backend.app.services.ml import get_cnn_status
+from backend.app.services.ml import (
+    get_cnn_status,
+    get_fertility_status,
+    get_foliar_cnn_status,
+)
 from backend.app.services.storage import get_storage_status
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -39,12 +43,11 @@ app = FastAPI(
         "3. Try **GET `/api/soil-records/summary`** for dashboard aggregates and "
         "**GET `/health`** for service and dependency status.\n\n"
         "### Scope notes\n"
-        "Image processing and visual analysis use classical OpenCV computer vision; "
-        "they do not estimate laboratory nutrient values from photographs. Nutrient "
-        "deficiency predictions are a separate ML endpoint and report model availability. "
-        "Crop recommendations and soil health scores are rule-based heuristics. "
-        "This API currently has no farmer account authentication; database records are "
-        "not scoped to a user."
+        "Soil image grading and foliar NPK deficiency screening use PyTorch ResNet-18 CNNs "
+        "with Grad-CAM; tabular Soil Fertility (`Low / Medium / High Fertility`) uses "
+        "`HistGradientBoostingClassifier` with `shap.TreeExplainer`. Crop suitability, "
+        "Soil Health Index (SHI), and fertilizer dosages remain transparent rule-based heuristics. "
+        "Endpoints enforce OTP-verified cookie authentication, CSRF protection, and role/owner scoping."
     ),
     version="1.0.0",
     openapi_tags=[
@@ -160,6 +163,8 @@ def health_check():
         "storage": storage,
         "storage_backend": get_storage_status(),
         "cnn_classifier": get_cnn_status(),
+        "foliar_npk_classifier": get_foliar_cnn_status(),
+        "soil_fertility_classifier": get_fertility_status(),
         "version": app.version,
         "migration_head": migration_head,
     }

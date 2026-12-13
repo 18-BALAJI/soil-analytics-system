@@ -68,7 +68,7 @@ export default function Sidebar({
   onClose: () => void;
 }) {
   const pathname = usePathname();
-  const { t } = useI18n();
+  const { t, tx } = useI18n();
   const [healthy, setHealthy] = useState<boolean | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const router = useRouter();
@@ -132,7 +132,7 @@ export default function Sidebar({
                 </span>
               </div>
               <p className="text-[11px] font-medium text-slate-500">
-                Soil Intelligence Platform
+                {tx("Soil Intelligence Platform")}
               </p>
             </div>
           </Link>
@@ -149,7 +149,7 @@ export default function Sidebar({
         {/* Navigation Links */}
         <div className="flex-1 overflow-y-auto px-4 py-6">
           <div className="px-3 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Navigation Menu
+            {tx("Navigation Menu")}
           </div>
           <nav className="space-y-1.5">
             {navigationItems.filter((item) => item.href !== "/admin/users" || user?.roles.includes("ADMIN")).map((item) => {
@@ -198,17 +198,17 @@ export default function Sidebar({
           <div className="mt-8 rounded-xl border border-emerald-100 bg-[#f5f8f4] p-4">
             <div className="flex items-center gap-2 text-xs font-bold text-emerald-900">
               <Sparkles size={14} className="text-emerald-600" />
-              <span>Smart Recommendation</span>
+              <span>{tx("Smart Recommendation")}</span>
             </div>
             <p className="mt-1 text-xs text-slate-600 leading-relaxed">
-              Lab measurements power nutrient guidance. Image tools add color and texture context.
+              {tx("Lab measurements power nutrient guidance. Image tools add color and texture context.")}
             </p>
             <Link
               href="/analysis"
               onClick={onClose}
               className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800"
             >
-              Run Instant Analysis &rarr;
+              {tx("Run Instant Analysis")} &rarr;
             </Link>
           </div>
         </div>
@@ -220,15 +220,15 @@ export default function Sidebar({
               {(user?.full_name || "SS").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-slate-800">{user?.full_name || "Verified account"}</p>
-              <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-500">{user?.roles[0] || "Account"}</p>
+              <p className="truncate text-xs font-semibold text-slate-800">{user?.full_name || tx("Verified account")}</p>
+              <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-500">{user?.roles[0] || tx("Signed in")}</p>
             </div>
-            <button type="button" onClick={() => void signOut()} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900" aria-label="Sign out" title="Sign out"><LogOut size={16} /></button>
+            <button type="button" onClick={() => void signOut()} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900" aria-label={tx("Sign out")} title={tx("Sign out")}><LogOut size={16} /></button>
           </div>
           <div className="rounded-xl bg-slate-50 p-3 border border-slate-200/60">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-600 flex items-center gap-1.5">
-                <Database size={13} className="text-slate-400" /> Engine Status
+                <Database size={13} className="text-slate-400" /> {tx("Engine Status")}
               </span>
               <span
                 className={`flex items-center gap-1 font-bold ${
@@ -249,14 +249,14 @@ export default function Sidebar({
                   }`}
                 />
                 {healthy === true
-                  ? "Connected"
+                  ? tx("Connected")
                   : healthy === false
-                  ? "Offline"
-                  : "Checking..."}
+                  ? tx("Offline")
+                  : tx("Checking...")}
               </span>
             </div>
             <div className="mt-2 text-[11px] text-slate-500 flex justify-between">
-              <span>FastAPI & Postgres</span>
+              <span>{tx("FastAPI & Postgres")}</span>
               <span className="font-mono text-slate-400">v1.0.0</span>
             </div>
           </div>

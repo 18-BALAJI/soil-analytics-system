@@ -31,6 +31,9 @@ def generate_soil_health_pdf(
     advisory: dict[str, Any],
     ml_prediction: dict[str, Any] | None = None,
     visual_analysis: dict[str, Any] | None = None,
+    soil_fertility: dict[str, Any] | None = None,
+    fertility_shap: dict[str, Any] | None = None,
+    cnn_classification: dict[str, Any] | None = None,
 ) -> bytes:
     """Render a structured A4 PDF Soil Health & Crop Advisory Report."""
     buffer = io.BytesIO()
@@ -203,6 +206,38 @@ def generate_soil_health_pdf(
     )
     elements.append(fert_table)
 
+    schedule = fert.get("application_schedule") or []
+    if schedule:
+        elements.append(Spacer(1, 5))
+        sched_rows = [["Application Stage", "Urea", "DAP", "MOP", "Timing"]]
+        for st in schedule:
+            sched_rows.append(
+                [
+                    Paragraph(str(st.get("stage", "—")), body_style),
+                    Paragraph(f"{st.get('urea_kg_ha', 0)} kg/ha", body_style),
+                    Paragraph(f"{st.get('dap_kg_ha', 0)} kg/ha", body_style),
+                    Paragraph(f"{st.get('mop_kg_ha', 0)} kg/ha", body_style),
+                    Paragraph(str(st.get("timing", "—")), body_style),
+                ]
+            )
+        sched_table = Table(sched_rows, colWidths=[50 * mm, 22 * mm, 22 * mm, 22 * mm, 62 * mm])
+        sched_table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#115e59")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, 0), 8.5),
+                    ("GRID", (0, 0), (-1, -1), 0.4, BORDER_GRAY),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                ]
+            )
+        )
+        elements.append(sched_table)
+
     # 5. Crop Suitability Ranking
     elements.append(Paragraph("3. Top Suitable Crops", section_style))
     crop_rows = [["Crop", "Season", "Match", "Suitability Category", "Fertilizer Plan"]]
@@ -236,20 +271,50 @@ def generate_soil_health_pdf(
     elements.append(crop_table)
 
     # 6. ML Classifier & Computer Vision Status (kept strictly separate from rule-based SHI)
-    elements.append(Paragraph("4. ML Classifier &amp; Visual Analysis Status", section_style))
+    elements.append(Paragraph("4. ML Models, TreeSHAP &amp; Visual Analysis Status", section_style))
+    if soil_fertility and soil_fertility.get("available"):
+        conf_pct = round((soil_fertility.get("confidence") or 0.0) * 100, 1)
+        fert_txt = (
+            f"<b>Soil Fertility Classifier ({soil_fertility.get('algorithm', 'HistGradientBoosting')} "
+            f"v{soil_fertility.get('model_version', '1.0.0')})</b>: "
+            f"{soil_fertility.get('prediction')} ({conf_pct}% confidence)."
+        )
+        exp_inner = (fertility_shap or {}).get("explanation") or {}
+        drivers = exp_inner.get("top_drivers") or []
+        if drivers:
+            drv_str = ", ".join(
+                f"{d['feature'].replace('_', ' ')} ({d['shap_value']:+.3f})"
+                for d in drivers[:3]
+            )
+            fert_txt += f" <b>TreeSHAP top drivers</b>: {drv_str}."
+        elements.append(Paragraph(fert_txt, body_style))
+        elements.append(Spacer(1, 3))
+
+    if cnn_classification and cnn_classification.get("available"):
+        cnn_pct = round((cnn_classification.get("confidence") or 0.0) * 100, 1)
+        elements.append(
+            Paragraph(
+                f"<b>PyTorch CNN Soil Grading ({cnn_classification.get('backbone', 'resnet18')} "
+                f"v{cnn_classification.get('model_version', '1.0.0')})</b>: "
+                f"{cnn_classification.get('prediction')} ({cnn_pct}% confidence).",
+                body_style,
+            )
+        )
+        elements.append(Spacer(1, 3))
+
     if ml_prediction:
         ml_status = ml_prediction.get("status", "UNKNOWN")
         if ml_prediction.get("available") and ml_prediction.get("predictions"):
             preds = ml_prediction["predictions"]
             ml_text = (
-                f"<b>GradientBoosting Classifier (v{ml_prediction.get('model_version')})</b>: "
+                f"<b>Per-Nutrient NPK Classifier (v{ml_prediction.get('model_version')})</b>: "
                 f"N={preds['nitrogen_status']['classification']}, "
                 f"P={preds['phosphorus_status']['classification']}, "
                 f"K={preds['potassium_status']['classification']}."
             )
         else:
             ml_text = (
-                f"<b>GradientBoosting Classifier Status</b>: {ml_status}. "
+                f"<b>Per-Nutrient NPK Threshold Classifier Status</b>: {ml_status}. "
                 "Rule-based thresholds above are advisory heuristics only."
             )
         elements.append(Paragraph(ml_text, body_style))

@@ -5,7 +5,7 @@ Interactive Swagger UI is served at `/docs` and ReDoc at `/redoc`.
 
 ## System & Health
 - `GET /` — Service welcome banner (`status: running`).
-- `GET /health` & `GET /api/health` — Checks PostgreSQL connectivity, Alembic `migration_head`, writable `data/` storage, `storage_backend` readiness, and `cnn_classifier` readiness (`503` if degraded).
+- `GET /health` & `GET /api/health` — Checks PostgreSQL connectivity, Alembic `migration_head`, writable `data/` storage, `storage_backend` readiness, and readiness of `cnn_classifier`, `foliar_npk_classifier`, and `soil_fertility_classifier` (`503` if degraded).
 
 ## Authentication & Administration
 All cookie-authenticated `POST`, `PUT`, `PATCH`, `DELETE` requests require matching `Origin` and `X-CSRF-Token` headers.
@@ -45,15 +45,17 @@ Requires authentication (`CurrentUser`).
 - `DELETE /api/soil-images/{image_id}` — Remove DB metadata and local disk image variants.
 
 ## Combined Multimodal Assessments & Machine Learning
-- `POST /api/assessments/full` — Multipart create record + optional image upload, returning rule-based SHI, OpenCV visual analysis, ML NPK prediction, CNN PSD classification, and `cross_modal_notes`.
-- `GET /api/assessments/{record_id}` — Retrieve combined diagnostic view for saved record and latest image.
-- `GET /api/ml/status` — Status of tabular NPK classifier, PyTorch CNN soil classifier (including validation/test metrics), and storage backend adapter.
-- `POST /api/ml/nutrient-deficiency/predict` — Structured NPK classification (`available: false`, `NOT_TRAINED: INSUFFICIENT_VALIDATED_LABELS` if untrained).
-- `POST /api/ml/explain` — Structured feature attributions when NPK model is trained.
+- `POST /api/assessments/full` — Multipart create record + optional image upload, returning rule-based SHI, OpenCV visual analysis, Soil Fertility ML prediction, tabular NPK status, CNN PSD classification, and `cross_modal_notes`.
+- `POST /api/assessments/image-screen` — Camera-only or upload screening supporting `target=soil` (ResNet-18 PSD grading + GrabCut + Grad-CAM) or `target=foliar` (ResNet-18 Foliar NPK deficiency + natural leaf color + Grad-CAM + symptom guidance) without requiring lab metrics.
+- `GET /api/assessments/{record_id}` — Retrieve combined diagnostic view for saved record and latest image (`ml_soil_fertility`, `cnn_soil_classification`, `cross_modal_notes`).
+- `GET /api/ml/status` — Status of `soil_fertility_classifier` (`HistGradientBoostingClassifier`), per-nutrient `npk_classifier`, PyTorch `cnn_soil_classifier`, PyTorch `foliar_npk_classifier`, and `storage` adapter.
+- `POST /api/ml/fertility/predict` — Structured laboratory Soil Fertility classification (`Low Fertility` / `Medium Fertility` / `High Fertility`) with calibrated class probabilities.
+- `POST /api/ml/nutrient-deficiency/predict` — Structured NPK classification (`available: false`, `NOT_TRAINED: INSUFFICIENT_VALIDATED_LABELS` for per-nutrient status alongside `soil_fertility_prediction`).
+- `POST /api/ml/explain` — Real Shapley feature attributions computed via `shap.TreeExplainer` (`method: shap_tree_explainer`) on the trained Soil Fertility model (and NPK models if trained).
 - `POST /api/ml/fusion/predict` — Authenticated multimodal fusion over structured metrics + optional `image_id`.
 
 ## Crop Advisory, Voice & Curated Datasets
-- `GET /api/advisory/crops` / `GET /api/advisory/crops/{crop_id}` — Inspect 10 supported agronomic crop profiles.
-- `POST /api/advisory/recommend` — Compute suitability scores and fertilizer plans.
-- `POST /api/advisory/speak` — Build localized agronomic advisory script (`en`, `hi`, `kn`) with optional Sarvam AI TTS (`sarvam_ai`) or `browser_tts_fallback`.
-- `GET /api/datasets/manifest`, `GET /api/datasets/statistics`, `GET /api/datasets/records`, `GET /api/datasets/samples/{sample_id}/psd`, `GET /api/datasets/images/{image_id}/file` — Curated Zenodo 14725633 dataset inspection endpoints.
+- `GET /api/advisory/crops` / `GET /api/advisory/crops/{crop_id}` — Inspect 10 supported agronomic crop profiles (with optional `?season=` or `?category=` filtering).
+- `POST /api/advisory/recommend` — Compute suitability scores, Urea/DAP/MOP deficits (`kg/ha`), and structured 3-stage `application_schedule`.
+- `POST /api/advisory/speak` — Build localized agronomic advisory script across 16 languages (`en`, `hi`, `kn`, `te`, `ta`, `ml`, `mr`, `gu`, `bn`, `pa`, `or`, `as`, `ur`, `es`, `fr`, `ar`) with optional Sarvam AI TTS (`sarvam_ai`) or `browser_tts_fallback`.
+- `GET /api/datasets/manifest`, `GET /api/datasets/statistics`, `GET /api/datasets/records`, `GET /api/datasets/samples/{sample_id}/psd`, `GET /api/datasets/images/{image_id}/file` — Curated Zenodo 14725633 PSD dataset inspection endpoints.

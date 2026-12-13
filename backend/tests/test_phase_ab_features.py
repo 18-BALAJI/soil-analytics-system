@@ -29,21 +29,36 @@ def test_pdf_soil_health_report_generation():
         "id": 1,
         "sample_code": "PDF-TEST-01",
         "farm_field": "North Plot",
-        "nitrogen": 120.0,
-        "phosphorus": 42.0,
-        "potassium": 95.0,
+        "nitrogen": 90.0,
+        "phosphorus": 32.0,
+        "potassium": 60.0,
         "ph": 6.6,
         "organic_matter": 2.9,
         "moisture": 24.0,
     }
-    advisory = evaluate_soil_health(120.0, 42.0, 95.0, 6.6, 2.9, 24.0)
+    advisory = evaluate_soil_health(90.0, 32.0, 60.0, 6.6, 2.9, 24.0)
+    sched = advisory["fertilizer_recommendations"]["application_schedule"]
+    assert len(sched) == 3
+    assert abs(sum(s["urea_kg_ha"] for s in sched) - advisory["fertilizer_recommendations"]["recommended_urea_kg_ha"]) < 0.2
+
     pdf_bytes = generate_soil_health_pdf(
         record=record,
         advisory=advisory,
         ml_prediction={"available": False, "status": NOT_TRAINED_STATUS},
+        soil_fertility={"available": True, "algorithm": "HistGradientBoostingClassifier", "model_version": "1.0.0", "prediction": "Low Fertility", "confidence": 0.91},
+        fertility_shap={"explanation": {"top_drivers": [{"feature": "nitrogen", "shap_value": 1.25}]}},
+        cnn_classification={"available": True, "backbone": "resnet18", "model_version": "1.0.0", "prediction": "Medium-Grained (Sand/Loam)", "confidence": 0.87},
     )
     assert pdf_bytes.startswith(b"%PDF-1.")
     assert len(pdf_bytes) > 1500
+
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    health_body = health.json()
+    assert health_body["database"] == "connected"
+    assert health_body["cnn_classifier"]["available"] is True
+    assert health_body["foliar_npk_classifier"]["available"] is True
+    assert health_body["soil_fertility_classifier"]["available"] is True
 
 
 def test_soil_degradation_trend_predictor():

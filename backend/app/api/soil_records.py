@@ -14,7 +14,12 @@ from backend.app.schemas.soil_record import (
     SoilRecordResponse,
 )
 from backend.app.services.image_processing import analyze_soil_visuals
-from backend.app.services.ml import predict_npk_deficiency
+from backend.app.services.ml import (
+    explain_soil_fertility,
+    predict_npk_deficiency,
+    predict_soil_cnn,
+    predict_soil_fertility,
+)
 from backend.app.services.reporting import generate_soil_health_pdf
 from backend.app.services.soil_advisory import (
     analyze_soil_degradation_trends,
@@ -185,18 +190,20 @@ def download_soil_record_pdf_report(
         organic_matter=record.organic_matter,
         moisture=record.moisture,
     )
-    ml_pred = predict_npk_deficiency(
-        {
-            "nitrogen": record.nitrogen,
-            "phosphorus": record.phosphorus,
-            "potassium": record.potassium,
-            "ph": record.ph,
-            "organic_matter": record.organic_matter,
-            "moisture": record.moisture,
-        }
-    )
+    features = {
+        "nitrogen": record.nitrogen,
+        "phosphorus": record.phosphorus,
+        "potassium": record.potassium,
+        "ph": record.ph,
+        "organic_matter": record.organic_matter,
+        "moisture": record.moisture,
+    }
+    ml_pred = predict_npk_deficiency(features)
+    soil_fertility = predict_soil_fertility(features)
+    fertility_shap = explain_soil_fertility(features)
 
     visual_analysis = None
+    cnn_classification = None
     latest_img = (
         db.query(SoilImage)
         .filter(SoilImage.soil_id == record.id)
@@ -208,6 +215,7 @@ def download_soil_record_pdf_report(
         if path and path.is_file():
             try:
                 visual_analysis = analyze_soil_visuals(path)
+                cnn_classification = predict_soil_cnn(path)
             except Exception:
                 visual_analysis = None
 
@@ -216,6 +224,9 @@ def download_soil_record_pdf_report(
         advisory=advisory,
         ml_prediction=ml_pred,
         visual_analysis=visual_analysis,
+        soil_fertility=soil_fertility,
+        fertility_shap=fertility_shap,
+        cnn_classification=cnn_classification,
     )
     safe_code = "".join(ch for ch in record.sample_code if ch.isalnum() or ch in ("-", "_")) or f"record_{record.id}"
     return Response(

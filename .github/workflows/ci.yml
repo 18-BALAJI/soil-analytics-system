@@ -9,6 +9,20 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: soil_ai_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,10 +33,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-      - name: Run unit & API tests (non-DB)
+      - name: Run Alembic migrations and full test suite
         env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/soil_ai_db
-        run: pytest backend/tests/test_advisory.py backend/tests/test_image_processing.py backend/tests/test_soil_record_schema.py backend/tests/test_storage_paths.py backend/tests/test_ml_pipeline.py backend/tests/test_phase_ab_features.py -v
+          DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/soil_ai_db
+          SECRET_KEY: ci-verification-secret-key-at-least-32-chars
+        run: |
+          alembic upgrade head
+          pytest backend/tests tests/integration -v
 
   frontend:
     runs-on: ubuntu-latest

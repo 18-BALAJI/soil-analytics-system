@@ -28,9 +28,11 @@ npm run build
 npm run start
 ```
 
-### Re-training the PyTorch CNN Soil Classifier
+### Re-training the ML & PyTorch CNN Models
 ```powershell
-.\.venv\Scripts\python.exe scripts/train_cnn_soil.py --backbone resnet18 --epochs 8
+.\.venv\Scripts\python.exe scripts/train_cnn_soil.py --backbone resnet18 --epochs 15 --batch-size 16 --lr 0.0002
+.\.venv\Scripts\python.exe scripts/train_foliar_cnn.py --backbone resnet18 --epochs 12 --batch-size 16 --lr 0.0002
+.\.venv\Scripts\python.exe scripts/train_fertility_model.py
 ```
 
 ## 2. Containerized Deployment (Docker Compose)
@@ -47,11 +49,14 @@ docker compose exec backend alembic upgrade head
 
 ## 3. Continuous Integration (`.github/workflows/ci.yml`)
 Automated GitHub Actions workflow runs on push/PR to `main`/`master`:
-- **backend**: Installs Python `3.13`, `requirements.txt`, CPU `torch`/`torchvision`, and executes non-DB verification tests.
+- **backend**: Provisions a `postgres:16-alpine` service, installs Python `3.13` dependencies (`requirements.txt` + CPU `torch`/`torchvision`), runs `alembic upgrade head`, and executes the full `pytest backend/tests tests/integration -v` suite (`51 passed`).
 - **frontend**: Installs `frontend/package-lock.json` via `npm ci`, runs `npx tsc --noEmit`, `npm run lint`, and `npm run build`.
 
 ## 4. Load & Latency Benchmarking
-Run `scripts/load_test.py` while the FastAPI backend is listening on port `8010`:
+Run `scripts/load_test.py` while the FastAPI backend is listening:
 ```powershell
-.\.venv\Scripts\python.exe scripts/load_test.py --base-url http://127.0.0.1:8010 --requests 60 --concurrency 10
+.\.venv\Scripts\python.exe scripts/load_test.py --base-url http://127.0.0.1:8010 --requests 120 --concurrency 15
 ```
+**Observed local benchmark (`120` concurrent requests, `15` concurrency across `/api/health`, `/api/ml/status`, `/api/advisory/crops`)**:
+- **Throughput**: `52.14 req/s` (`2.302s` total elapsed, `0` HTTP/connection errors)
+- **Latency (`ms`)**: `min 23.92` · `median 65.19` · `p95 1158.68` · `max 1359.65`

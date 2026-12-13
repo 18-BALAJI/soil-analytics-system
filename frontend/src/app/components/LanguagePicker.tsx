@@ -5,7 +5,7 @@ import { Check, ChevronDown, Globe, Search, X } from "lucide-react";
 import { AppLanguage, SUPPORTED_LANGUAGES, useI18n } from "../lib/i18n";
 
 export default function LanguagePicker() {
-  const { lang, setLang } = useI18n();
+  const { lang, setLang, tx } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
@@ -85,7 +85,7 @@ export default function LanguagePicker() {
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search language (Hindi, తెలుగు, French)..."
+                placeholder={tx("Search language...")}
                 className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-8 text-xs font-medium text-slate-800 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
               />
               {query && (
@@ -104,7 +104,7 @@ export default function LanguagePicker() {
           <ul className="max-h-72 overflow-y-auto py-1.5 divide-y divide-slate-50">
             {filtered.length === 0 ? (
               <li className="px-4 py-4 text-center text-xs text-slate-400">
-                No matching language found.
+                {tx("No matching language found.")}
               </li>
             ) : (
               filtered.map((item) => {

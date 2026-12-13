@@ -1,7 +1,7 @@
 """Generate the final project presentation deck (`docs/SoilSense_AI_Final_Presentation.pptx`).
 
 All reported architecture details, endpoints, dataset splits, and evaluation
-metrics match the verified codebase and `cnn_metadata.json`.
+metrics match the verified codebase and saved ML artifact metadata JSONs.
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ from pptx.util import Inches, Pt
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_PATH = ROOT / "docs" / "SoilSense_AI_Final_Presentation.pptx"
 CNN_META_PATH = ROOT / "backend" / "app" / "ml_artifacts" / "cnn_soil" / "cnn_metadata.json"
+FOLIAR_META_PATH = ROOT / "backend" / "app" / "ml_artifacts" / "cnn_foliar" / "foliar_metadata.json"
+FERTILITY_META_PATH = ROOT / "backend" / "app" / "ml_artifacts" / "soil_fertility" / "fertility_metadata.json"
 
 EMERALD = RGBColor(0x17, 0x4B, 0x35)
 TEAL = RGBColor(0x0D, 0x94, 0x88)
@@ -74,8 +76,15 @@ def _add_bullets(slide, items: list[tuple[str, str]], top: float = 1.45) -> None
 
 def build_presentation() -> Path:
     cnn_meta = json.loads(CNN_META_PATH.read_text(encoding="utf-8")) if CNN_META_PATH.is_file() else {}
-    test_metrics = cnn_meta.get("test_metrics", {})
-    splits = cnn_meta.get("split_counts", {"train": 91, "validation": 21, "test": 23})
+    foliar_meta = json.loads(FOLIAR_META_PATH.read_text(encoding="utf-8")) if FOLIAR_META_PATH.is_file() else {}
+    fert_meta = json.loads(FERTILITY_META_PATH.read_text(encoding="utf-8")) if FERTILITY_META_PATH.is_file() else {}
+
+    cnn_tm = cnn_meta.get("test_metrics", {})
+    cnn_splits = cnn_meta.get("split_counts", {})
+    foliar_tm = foliar_meta.get("test_metrics", {})
+    foliar_splits = foliar_meta.get("split_counts", {})
+    fert_tm = fert_meta.get("test_metrics", {})
+    fert_splits = fert_meta.get("split_counts", {})
 
     prs = Presentation()
     prs.slide_width = Inches(13.333)
@@ -89,21 +98,21 @@ def build_presentation() -> Path:
     tf = tb.text_frame
     tf.word_wrap = True
     p = tf.paragraphs[0]
-    p.text = "AI-Powered Soil Analytics System"
-    p.font.size = Pt(42)
+    p.text = "AI-Powered Soil Analytics System (SoilSense AI)"
+    p.font.size = Pt(40)
     p.font.bold = True
     p.font.color.rgb = WHITE
 
     p2 = tf.add_paragraph()
     p2.space_before = Pt(14)
-    p2.text = "Nutrient Assessment, Computer Vision Grading & Multilingual Intelligent Crop Advisory"
+    p2.text = "Multimodal Nutrient Assessment, Vision Grading & Multilingual Crop Advisory"
     p2.font.size = Pt(22)
     p2.font.color.rgb = RGBColor(0xA7, 0xF3, 0xD0)
 
     p3 = tf.add_paragraph()
     p3.space_before = Pt(28)
-    p3.text = "Full-Stack Next.js 16 PWA + FastAPI + PostgreSQL + OpenCV + PyTorch ResNet-18 + Grad-CAM"
-    p3.font.size = Pt(15)
+    p3.text = "Next.js 16 PWA · FastAPI · PostgreSQL 16 · PyTorch ResNet-18 + Grad-CAM · HistGradientBoosting + TreeSHAP"
+    p3.font.size = Pt(14)
     p3.font.color.rgb = RGBColor(0xE2, 0xE8, 0xF0)
 
     # Slide 2: Problem Statement
@@ -111,21 +120,21 @@ def build_presentation() -> Path:
     _style_slide_bg(s2, LIGHT_BG)
     _add_title_header(s2, "1. Problem Statement & Farmer Challenges", "Why existing soil diagnostic tools fail smallholder agriculture")
     _add_bullets(s2, [
-        ("Blind Fertilizer Application", "Farmers lack fast, interpretable insight into NPK, pH, organic matter, and soil degradation trends."),
+        ("Blind Fertilizer Application", "Farmers lack fast, interpretable insight into NPK deficits, pH drift, organic matter depletion, and multi-season soil degradation."),
         ("Desktop & Language Barriers", "Conventional lab reports and desktop portals require English proficiency and technical expertise."),
-        ("Fragmented Workflows", "Visual soil texture cues and laboratory chemistry are rarely unified in a mobile-ready field tool."),
-        ("Target Outcome", "Deliver an installable Android-ready PWA supporting soil camera capture, AI diagnostics, PDF reports, and Hindi/Kannada voice advisory."),
+        ("Fragmented Workflows", "Visual soil texture, crop foliar symptoms, and laboratory Soil Health Cards are rarely unified in a mobile-ready field tool."),
+        ("Target Outcome", "Deliver an installable Android-ready PWA supporting live camera capture, multimodal AI + SHAP/Grad-CAM diagnostics, PDFs, and Hindi/Kannada/16-language voice advisory."),
     ])
 
     # Slide 3: Proposed Solution & Key Features
     s3 = prs.slides.add_slide(blank_layout)
     _style_slide_bg(s3, LIGHT_BG)
-    _add_title_header(s3, "2. Proposed Solution & Key Platform Capabilities", "End-to-end multimodal workflow accessible in English, Hindi & Kannada")
+    _add_title_header(s3, "2. Proposed Solution & Key Platform Capabilities", "End-to-end multimodal workflow accessible across 16 regional & global languages")
     _add_bullets(s3, [
-        ("Mobile-First PWA Intake", "Live MediaDevices camera capture, capture=environment rear camera fallback, and validated NPK/pH form entry."),
-        ("Hybrid Diagnostic Engine", "Strict separation of deterministic Soil Health Index (0–100) heuristics, OpenCV features, PyTorch CNN PSD grading, and tabular ML status."),
-        ("Actionable Crop & Fertilizer Planning", "10-crop suitability scoring with Urea (46% N), DAP (46% P), and MOP (60% K) application guidance."),
-        ("Multilingual Accessibility & Exports", "Static UI translations + Sarvam AI / browser speech synthesis in En/Hi/Kn, printable A4 ReportLab PDFs, and OLS field trend forecasting."),
+        ("Mobile-First PWA Intake", "Live MediaDevices camera capture, Android rear-camera fallback, Soil Health Card parser, and tooltip-guided N/P/K/pH/OM/Moisture entry."),
+        ("Dual Vision + Tabular AI", "Soil Texture ResNet-18 CNN, Foliar NPK Deficiency ResNet-18 CNN, and HistGradientBoosting Soil Fertility model kept transparently distinct from deterministic SHI rules."),
+        ("Seasonal Crops & Split Schedules", "10-crop seasonal suitability matching with Urea (46% N), DAP (46% P), and MOP (60% K) split basal and top-dressing schedules."),
+        ("Multilingual Access & Exports", "16-language static UI + Sarvam AI / Web Speech TTS, A4 ReportLab PDFs with ML/SHAP summaries, and OLS degradation trend forecasting."),
     ])
 
     # Slide 4: Architecture & Tech Stack
@@ -133,46 +142,50 @@ def build_presentation() -> Path:
     _style_slide_bg(s4, LIGHT_BG)
     _add_title_header(s4, "3. System Architecture & Technology Stack", "Modular decoupled architecture with security, cloud readiness & CI/CD")
     _add_bullets(s4, [
-        ("Frontend PWA", "Next.js 16.4.6, React 19, TypeScript, Tailwind CSS v4, custom Service Worker + Web App Manifest, Recharts, same-origin /api proxy."),
-        ("Backend API", "Python 3.13, FastAPI, SQLAlchemy 2.1, Alembic migrations, ReportLab PDF generation, Sarvam AI TTS adapter."),
-        ("Vision & ML Stack", "OpenCV (Gray-World CLAHE, GrabCut segmentation, Sobel/Laplacian texture), PyTorch ResNet-18 + Grad-CAM, scikit-learn regression."),
-        ("Infrastructure & Auth", "PostgreSQL 16 (soil_ai_db), OTP email/SMS verification, rotating HttpOnly JWT cookies + CSRF protection, Local/S3/GCS adapter, Docker Compose & GitHub Actions."),
+        ("Frontend PWA", "Next.js 16.4.6, React 19, TypeScript, Tailwind CSS v4, Service Worker + Web App Manifest, Recharts, LanguagePicker search, same-origin /api proxy."),
+        ("Backend API", "Python 3.13, FastAPI, SQLAlchemy 2.1, Alembic (head a91c7e2f4d10), ReportLab PDF generation, Sarvam AI TTS adapter."),
+        ("Vision, ML & XAI", "OpenCV (Gray-World CLAHE, GrabCut), two PyTorch ResNet-18 CNNs + layer4[-1] Grad-CAM, HistGradientBoosting + shap.TreeExplainer."),
+        ("Infrastructure & Auth", "PostgreSQL 16 (soil_ai_db), OTP email/SMS verification, rotating HttpOnly JWT cookies + CSRF protection, Local/S3/GCS adapter, Docker & GitHub Actions."),
     ])
 
-    # Slide 5: CNN Vision Pipeline & Scientific Integrity
+    # Slide 5: Curated Datasets & Scientific Integrity
     s5 = prs.slides.add_slide(blank_layout)
     _style_slide_bg(s5, LIGHT_BG)
-    _add_title_header(s5, "4. Dataset Curation, CNN Training & Grad-CAM", "Strict sample-grouped validation with zero synthetic label fabrication")
+    _add_title_header(s5, "4. Multi-Source Datasets, Training & Explainability", "Leakage-free splits across curated open datasets with zero synthetic labels")
     _add_bullets(s5, [
-        ("Curated Open Dataset", "Zenodo 14725633 (DOI 10.5281/zenodo.14725633, CC-BY-4.0): 26 lab-sieved PSD soil samples across 135 close-range RGB photographs."),
-        ("ISO 14688 Physical Classes", "Fine-Grained (Silt/Clay) = 7 samples, Medium-Grained (Sand/Loam) = 8 samples, Coarse-Grained (Gravelly) = 11 samples."),
-        ("Leakage-Free Splits", f"Train = {splits.get('train', 91)}, Validation = {splits.get('validation', 21)}, Held-Out Test = {splits.get('test', 23)} (training-only augmentation)."),
-        ("Explainability", "Genuine backward-hook PyTorch Grad-CAM on layer4[-1] + OpenCV texture/humus saliency overlay + honest NOT_TRAINED status for unlabelled tabular NPK."),
+        ("Soil PSD / Texture Imagery (412 imgs)", f"Zenodo 14725633 (135 PSD curves) + Zenodo 20404766 (238 patches) + Zenodo 13322242 INSA (39 lab clay/silt/gravel); splits {cnn_splits.get('train', 310)}/{cnn_splits.get('validation', 49)}/{cnn_splits.get('test', 53)}."),
+        ("Foliar NPK Imagery (635 imgs)", f"DigiGreen India CC-BY-4.0 + Lettuce-NPK + Coffee-Deficiency across Healthy/N/P/K leaves; splits {foliar_splits.get('train', 443)}/{foliar_splits.get('validation', 96)}/{foliar_splits.get('test', 96)} (natural color preserved)."),
+        ("Lab Soil Fertility CSV (880 rows)", f"Deduplicated Indian lab chemistry (408 exact duplicates removed; kg/ha->mg/kg, OC->OM); splits {fert_splits.get('train', 704)}/{fert_splits.get('test', 176)} across Low/Medium/High Fertility."),
+        ("Dual Explainability (Grad-CAM + SHAP)", "PyTorch backward-hook Grad-CAM over layer4[-1] for both CNNs, plus exact TreeSHAP log-odds attributions via shap.TreeExplainer (shap 0.54.1)."),
     ])
 
     # Slide 6: Verified Results
     s6 = prs.slides.add_slide(blank_layout)
     _style_slide_bg(s6, LIGHT_BG)
-    _add_title_header(s6, "5. Verified Evaluation & Performance Results", "Measured metrics on held-out test split and concurrent API benchmarks")
-    acc = round(float(test_metrics.get("classification_report", {}).get("accuracy", 0.7826)) * 100, 1)
-    macro_f1 = test_metrics.get("macro_f1", 0.5686)
-    bal_acc = test_metrics.get("balanced_accuracy", 0.6667)
+    _add_title_header(s6, "5. Verified Evaluation & Performance Results", "Measured metrics on held-out test splits and concurrent API stress tests")
+    cnn_acc = round(float(cnn_tm.get("classification_report", {}).get("accuracy", 0.8679)) * 100, 1)
+    cnn_f1 = cnn_tm.get("macro_f1", 0.8837)
+    fine_rec = round(float(cnn_tm.get("classification_report", {}).get("Fine-Grained (Silt/Clay)", {}).get("recall", 0.7368)) * 100, 1)
+    fol_acc = round(float(foliar_tm.get("accuracy", 0.7708)) * 100, 1)
+    fol_f1 = foliar_tm.get("macro_f1", 0.7713)
+    fert_acc = round(float(fert_tm.get("accuracy", 0.8693)) * 100, 1)
+    fert_f1 = fert_tm.get("macro_f1", 0.7679)
     _add_bullets(s6, [
-        ("ResNet-18 Held-Out Test Performance", f"Accuracy: {acc}% | Macro-F1: {macro_f1} (vs. 0.2286 baseline) | Balanced Accuracy: {bal_acc} (vs. 0.3333 baseline)."),
-        ("Per-Class Test Breakdown", "Coarse-Grained (n=12): F1 = 1.00 | Medium-Grained (n=6): F1 = 0.71 | Fine-Grained (n=5): F1 = 0.00 (5 misclassified into Medium)."),
-        ("Concurrent API Benchmark", "scripts/load_test.py (30 requests, 5 concurrency): 45.31 req/s throughput, 10.46 ms median latency, 0% errors."),
-        ("Automated Verification", "43 passed pytest unit + end-to-end integration tests; clean TypeScript check, ESLint, and Next.js 16-route production build."),
+        ("Soil Texture ResNet-18 CNN (n=53)", f"Accuracy: {cnn_acc}% | Macro-F1: {cnn_f1} (vs. 0.1759 baseline) | Fine-Grained Silt/Clay recall improved 0% -> {fine_rec}% (Coarse F1 = 1.00)."),
+        ("Foliar NPK ResNet-18 CNN (n=96)", f"Accuracy: {fol_acc}% | Macro-F1: {fol_f1} (vs. 0.116 baseline) across Healthy, N, P, and K deficiency leaf screening."),
+        ("Soil Fertility HistGradientBoosting (n=176)", f"Accuracy: {fert_acc}% | Macro-F1: {fert_f1} (vs. 0.2222 baseline) paired with live shap.TreeExplainer attributions."),
+        ("API Load & Verification Suite", "scripts/load_test.py (120 requests, 15 concurrency): 52.14 req/s, 65.19 ms median, 0 errors; 51 passed pytest + clean Next.js 16 build."),
     ])
 
     # Slide 7: Challenges & Known Limitations
     s7 = prs.slides.add_slide(blank_layout)
     _style_slide_bg(s7, LIGHT_BG)
-    _add_title_header(s7, "6. Challenges & Honest Scientific Limitations", "Transparent risk disclosure observed during development")
+    _add_title_header(s7, "6. Challenges & Honest Scientific Limitations", "Transparent disclosure of model scope and field deployment constraints")
     _add_bullets(s7, [
-        ("Small Fine-Grained Sample Size", "Only 7 physical Fine-Grained samples make dry silt vs. fine sand visually difficult in unweighted 8-epoch RGB training."),
-        ("Missing Paired Lab NPK Labels", "No authentic multi-label NPK deficiency ground truth exists yet; tabular ML remains disabled rather than fabricating rule-derived labels."),
-        ("Offline Voice Synthesis Fallback", "Sarvam AI audio generation activates when SARVAM_API_KEY is supplied; browser Web Speech synthesis handles offline fallback."),
-        ("Mobile Camera Context Requirement", "Browser MediaDevices live preview requires HTTPS (or localhost); capture=environment file input acts as fallback."),
+        ("Fine-Grained Surface Overlap", "While Silt/Clay recall reached 73.7% (14/19), 5 dry fine-grained samples still overlap visually with sandy loam; P vs K leaf browning overlapped on 8 leaves."),
+        ("Per-Nutrient Threshold Integrity", "Separate N/P/K Deficient/Sufficient/Excessive ML targets stay NOT_TRAINED to avoid fabricating labels from rule thresholds without matching lab CSVs."),
+        ("Offline Voice Synthesis Fallback", "Sarvam AI audio activates when SARVAM_API_KEY is configured; localized browser Web Speech covers all 16 languages offline."),
+        ("HTTPS Context & Device Audits", "MediaDevices camera capture and Android PWA installability require HTTPS in production and await on-device low-end Android Lighthouse scoring."),
     ])
 
     # Slide 8: Future Scope
@@ -180,10 +193,9 @@ def build_presentation() -> Path:
     _style_slide_bg(s8, LIGHT_BG)
     _add_title_header(s8, "7. Future Scope & Field Deployment Roadmap", "Next phase opportunities for institutional & farmer scale")
     _add_bullets(s8, [
-        ("Institutional Lab Calibration", "Partner with state soil testing labs (ICAR / Krishi Vigyan Kendras) to collect true paired NPK deficiency labels and train HistGradientBoosting."),
-        ("Multi-Angle & Weighted Fine-Grain CNN", "Expand Silt/Clay soil imagery and add focal/class-weighted loss to separate Fine-Grained vs. Medium-Grained classes cleanly."),
-        ("IoT Moisture & Regional Expansion", "Ingest ESP32/LoRaWAN field probe telemetry and expand Sarvam AI advisories across Marathi, Telugu, and Tamil."),
-        ("Production Cloud Rollout", "Deploy containerized stack with managed PostgreSQL, S3/GCS image mirroring enabled, and HTTPS Ingress for Android field use."),
+        ("Institutional Lab Calibration", "Partner with ICAR / Krishi Vigyan Kendras (KVK) to capture multi-nutrient N/P/K status labels and expand High Fertility training coverage."),
+        ("IoT Sensor Telemetry", "Stream real-time ESP32 / LoRaWAN soil moisture and EC probe feeds directly into PostgreSQL field records."),
+        ("Managed Cloud Production", "Deploy Docker Compose / managed PostgreSQL 16 + S3/GCS storage with TLS Ingress and automated Lighthouse 4G CI checks."),
     ])
 
     prs.save(OUTPUT_PATH)

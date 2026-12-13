@@ -16,9 +16,11 @@ import {
 } from "lucide-react";
 import DashboardLayout from "../components/DashboardLayout";
 import { API_URL, AuthUser, MlModelStatus, authApi, getHealth, mlApi } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 import Link from "next/link";
 
 export default function SettingsPage() {
+  const { tx, translateTerm } = useI18n();
   const [health, setHealth] = useState<{
     status: string;
     database: string;
@@ -87,13 +89,13 @@ export default function SettingsPage() {
       <div className="mb-8 flex flex-col justify-between gap-4 md:flex-row md:items-center">
         <div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-            <Sliders size={12} /> System Diagnostics & Config
+            <Sliders size={12} /> {tx("System Diagnostics & Config")}
           </span>
           <h2 className="mt-2 text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
-            Platform Settings & Architecture
+            {tx("Platform Settings & Architecture")}
           </h2>
           <p className="mt-1 text-sm text-slate-500">
-            Inspect backend services, PostgreSQL database health, Alembic schema migrations, and storage partitions.
+            {tx("System configuration, database connectivity, and telemetry endpoints")}
           </p>
         </div>
 
@@ -104,7 +106,7 @@ export default function SettingsPage() {
           className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all disabled:opacity-50"
         >
           <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-          <span>Ping Services</span>
+          <span>{loading ? tx("Pinging...") : tx("Ping Services")}</span>
         </button>
       </div>
 
@@ -112,16 +114,16 @@ export default function SettingsPage() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3">
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-50 text-emerald-900"><UserRound size={19} /></span>
-            <div><h3 className="text-sm font-semibold text-slate-900">Account and security</h3><p className="mt-1 text-xs text-slate-500">Signed-in identity, verification status, and access role.</p></div>
+            <div><h3 className="text-sm font-semibold text-slate-900">{tx("Account & Security")}</h3><p className="mt-1 text-xs text-slate-500">{tx("Account status, roles, and access control")}</p></div>
           </div>
-          <Link href="/forgot-password" className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Reset password</Link>
+          <Link href="/forgot-password" className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">{tx("Forgot password?")}</Link>
         </div>
         {account ? <dl className="mt-5 grid gap-4 border-t border-slate-100 pt-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
-          <div><dt className="text-slate-500">Name</dt><dd className="mt-1 font-medium text-slate-900">{account.full_name}</dd></div>
-          <div><dt className="text-slate-500">Verified email</dt><dd className="mt-1 font-medium text-slate-900">{account.email ? `${account.email} · ${account.is_email_verified ? "Verified" : "Not verified"}` : "Not provided"}</dd></div>
-          <div><dt className="text-slate-500">Verified mobile</dt><dd className="mt-1 font-medium text-slate-900">{account.phone_number ? `${account.phone_number} · ${account.is_phone_verified ? "Verified" : "Not verified"}` : "Not provided"}</dd></div>
-          <div><dt className="text-slate-500">Role</dt><dd className="mt-1 font-medium text-slate-900">{account.roles.join(", ")}</dd></div>
-        </dl> : <p className="mt-4 border-t border-slate-100 pt-4 text-xs text-slate-500">Loading verified account details…</p>}
+          <div><dt className="text-slate-500">{tx("Name")}</dt><dd className="mt-1 font-medium text-slate-900">{account.full_name}</dd></div>
+          <div><dt className="text-slate-500">{tx("Verified")} (Email)</dt><dd className="mt-1 font-medium text-slate-900">{account.email ? `${account.email} · ${account.is_email_verified ? tx("Verified") : tx("Pending")}` : "—"}</dd></div>
+          <div><dt className="text-slate-500">{tx("Verified")} (Mobile)</dt><dd className="mt-1 font-medium text-slate-900">{account.phone_number ? `${account.phone_number} · ${account.is_phone_verified ? tx("Verified") : tx("Pending")}` : "—"}</dd></div>
+          <div><dt className="text-slate-500">{tx("Role")}</dt><dd className="mt-1 font-medium text-slate-900">{account.roles.join(", ")}</dd></div>
+        </dl> : <p className="mt-4 border-t border-slate-100 pt-4 text-xs text-slate-500">{tx("Loading account...")}</p>}
       </section>
 
       {/* Grid of Diagnostic Panels */}
@@ -131,18 +133,18 @@ export default function SettingsPage() {
           <div className="flex items-center justify-between border-b border-slate-100 pb-4">
             <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
               <Server size={18} className="text-emerald-600" />
-              Live Infrastructure Health
+              {tx("Live Infrastructure Health")}
             </h3>
             {lastCheck && (
               <span className="text-[11px] text-slate-400">
-                Checked at {lastCheck}
+                {lastCheck}
               </span>
             )}
           </div>
 
           {error ? (
             <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800">
-              <p className="font-bold">Backend Connection Failed</p>
+              <p className="font-bold">{tx("Backend Offline")}</p>
               <p className="mt-1 text-rose-700">{error}</p>
             </div>
           ) : health ? (
@@ -151,7 +153,7 @@ export default function SettingsPage() {
               <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3.5 border border-slate-100">
                 <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-700">
                   <Activity size={17} className="text-emerald-600" />
-                  <span>FastAPI Application</span>
+                  <span>{tx("Backend FastAPI")}</span>
                 </div>
                 <span
                   className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold ${
@@ -161,7 +163,7 @@ export default function SettingsPage() {
                   }`}
                 >
                   {health.status === "healthy" && <CheckCircle2 size={13} />}
-                  {health.status.toUpperCase()}
+                  {translateTerm(health.status)}
                 </span>
               </div>
 
@@ -169,7 +171,7 @@ export default function SettingsPage() {
               <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3.5 border border-slate-100">
                 <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-700">
                   <Database size={17} className="text-teal-600" />
-                  <span>PostgreSQL Database</span>
+                  <span>{tx("Database Status")}</span>
                 </div>
                 <span
                   className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold ${
@@ -179,7 +181,7 @@ export default function SettingsPage() {
                   }`}
                 >
                   {health.database === "connected" && <CheckCircle2 size={13} />}
-                  {health.database}
+                  {translateTerm(health.database)}
                 </span>
               </div>
 
@@ -187,7 +189,7 @@ export default function SettingsPage() {
               <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3.5 border border-slate-100">
                 <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-700">
                   <HardDrive size={17} className="text-slate-500" />
-                  <span>Storage Partitions</span>
+                  <span>{tx("Storage Architecture")}</span>
                 </div>
                 <span
                   className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold ${
@@ -224,7 +226,7 @@ export default function SettingsPage() {
           <div className="flex items-center justify-between border-b border-slate-100 pb-4">
             <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
               <Terminal size={18} className="text-teal-600" />
-              API & Environment Configuration
+              {tx("API & Environment Configuration")}
             </h3>
             <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
               v1.0.0
@@ -283,7 +285,7 @@ export default function SettingsPage() {
         <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
           <h3 className="font-bold text-slate-900 text-base flex items-center gap-2 border-b border-slate-100 pb-4">
             <Activity size={18} className="text-amber-600" />
-            AI Diagnostics Pipeline Specs
+            {tx("AI Diagnostics Pipeline Specs")}
           </h3>
           <dl className="mt-4 space-y-3.5 text-xs">
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
@@ -299,45 +301,48 @@ export default function SettingsPage() {
               <dd className="font-semibold text-slate-800">0 – 100 Multi-Parameter Model</dd>
             </div>
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">Soil Fertility ML + SHAP</dt>
+              <dt className="font-medium text-slate-500">{tx("Soil Fertility ML + SHAP")}</dt>
               <dd className={`font-semibold ${mlStatus?.soil_fertility_classifier?.available ? "text-emerald-700" : "text-amber-700"}`}>
                 {mlStatus?.soil_fertility_classifier
                   ? mlStatus.soil_fertility_classifier.available
-                    ? `Trained (${mlStatus.soil_fertility_classifier.algorithm} v${mlStatus.soil_fertility_classifier.model_version})`
+                    ? `${tx("Trained & Active")} (${mlStatus.soil_fertility_classifier.algorithm} v${mlStatus.soil_fertility_classifier.model_version})`
                     : mlStatus.soil_fertility_classifier.status
-                  : "Checking..."}
+                  : tx("Checking...")}
               </dd>
             </div>
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">NPK ML Classifier</dt>
+              <dt className="font-medium text-slate-500">{tx("NPK ML Classifier")}</dt>
               <dd className={`font-semibold ${mlStatus?.available ? "text-emerald-700" : "text-amber-700"}`}>
-                {mlStatus ? mlStatus.status : "Checking..."}
+                {mlStatus ? mlStatus.status : tx("Checking...")}
               </dd>
             </div>
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">ML Model Version</dt>
-              <dd className="font-mono font-bold text-slate-800">
-                {mlStatus?.model_version || "Not trained"}
+              <dt className="font-medium text-slate-500">{tx("Soil Fertility Model")}</dt>
+              <dd className="font-mono font-bold text-emerald-700">
+                {mlStatus?.soil_fertility_classifier?.available &&
+                typeof mlStatus.soil_fertility_classifier.test_metrics?.accuracy === "number"
+                  ? `${(mlStatus.soil_fertility_classifier.test_metrics.accuracy * 100).toFixed(1)}% Test Acc (880 SHC)`
+                  : mlStatus?.model_version || tx("Not Trained")}
               </dd>
             </div>
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">CNN Vision Classifier</dt>
+              <dt className="font-medium text-slate-500">{tx("CNN Vision Classifier")}</dt>
               <dd className={`font-semibold ${mlStatus?.cnn_soil_classifier?.available ? "text-emerald-700" : "text-amber-700"}`}>
                 {mlStatus?.cnn_soil_classifier
                   ? mlStatus.cnn_soil_classifier.available
-                    ? `Trained (${mlStatus.cnn_soil_classifier.backbone || "resnet18"} v${mlStatus.cnn_soil_classifier.model_version})`
+                    ? `${tx("Trained & Active")} (${mlStatus.cnn_soil_classifier.backbone || "resnet18"} v${mlStatus.cnn_soil_classifier.model_version})`
                     : mlStatus.cnn_soil_classifier.status
-                  : "Checking..."}
+                  : tx("Checking...")}
               </dd>
             </div>
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">Foliar NPK CNN Classifier</dt>
+              <dt className="font-medium text-slate-500">{tx("Foliar NPK CNN Classifier")}</dt>
               <dd className={`font-semibold ${mlStatus?.foliar_npk_classifier?.available ? "text-emerald-700" : "text-amber-700"}`}>
                 {mlStatus?.foliar_npk_classifier
                   ? mlStatus.foliar_npk_classifier.available
-                    ? `Trained (${mlStatus.foliar_npk_classifier.backbone || "resnet18"} v${mlStatus.foliar_npk_classifier.model_version})`
+                    ? `${tx("Trained & Active")} (${mlStatus.foliar_npk_classifier.backbone || "resnet18"} v${mlStatus.foliar_npk_classifier.model_version})`
                     : mlStatus.foliar_npk_classifier.status
-                  : "Checking..."}
+                  : tx("Checking...")}
               </dd>
             </div>
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
@@ -357,7 +362,7 @@ export default function SettingsPage() {
         <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
           <h3 className="font-bold text-slate-900 text-base flex items-center gap-2 border-b border-slate-100 pb-4">
             <Terminal size={18} className="text-slate-700" />
-            Quick Service Startup
+            {tx("Quick Service Startup")}
           </h3>
           <div className="mt-4 space-y-3">
             <div>

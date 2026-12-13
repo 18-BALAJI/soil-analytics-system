@@ -20,20 +20,20 @@ const pageTitles: Record<string, { title: string; subtitle: string }> = {
     subtitle: "Laboratory input analysis, computer vision texture parsing, and crop recommendation engine",
   },
   "/records": {
-    title: "Soil Test Records",
-    subtitle: "Historical repository of soil chemical properties and field measurements",
+    title: "Soil Test Repository",
+    subtitle: "Search, manage, and export complete field laboratory measurements and historical trends",
   },
   "/images": {
     title: "Soil Vision Gallery",
-    subtitle: "Original captures, 224x224 preprocessed datasets, and computer-vision color breakdowns",
+    subtitle: "Preprocessed 224x224 soil image tensors and visual inspection tools",
   },
   "/settings": {
-    title: "Platform Configuration",
-    subtitle: "Backend services, database connectivity, storage partitions, and security settings",
+    title: "Platform Settings & Architecture",
+    subtitle: "System configuration, database connectivity, and telemetry endpoints",
   },
   "/admin/users": {
-    title: "User management",
-    subtitle: "Manage account access and workspace roles",
+    title: "Users and permissions",
+    subtitle: "Account status, roles, and access control",
   },
 };
 
@@ -47,7 +47,7 @@ export default function DashboardLayout({
   } | null>(null);
   const pathname = usePathname();
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, tx } = useI18n();
   const [user, setUser] = useState<AuthUser | null>(null);
 
   const currentMeta = pageTitles[pathname] || {
@@ -89,7 +89,7 @@ export default function DashboardLayout({
 
       <div className="flex-1 md:pl-72 flex flex-col min-h-screen">
         {/* Modern Sticky Top App Bar */}
-        <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-slate-200 bg-white px-4 md:px-8">
+        <header className="sticky top-0 z-30 flex min-h-20 py-2 items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 md:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -99,12 +99,12 @@ export default function DashboardLayout({
             >
               <Menu size={20} />
             </button>
-            <div>
-              <h1 className="text-lg md:text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-                {currentMeta.title}
+            <div className="min-w-0">
+              <h1 className="text-lg md:text-xl font-bold text-slate-900 tracking-tight leading-snug flex items-center gap-2">
+                {tx(currentMeta.title)}
               </h1>
               <p className="hidden sm:block text-xs text-slate-500 font-medium line-clamp-1 max-w-xl">
-                {currentMeta.subtitle}
+                {tx(currentMeta.subtitle)}
               </p>
             </div>
           </div>
@@ -131,10 +131,10 @@ export default function DashboardLayout({
               />
               <span>
                 {backendHealth?.status === "healthy"
-                  ? "System Online"
+                  ? tx("System Online")
                   : backendHealth?.status === "offline"
-                  ? "Backend Offline"
-                  : "Connecting..."}
+                  ? tx("Backend Offline")
+                  : tx("Connecting...")}
               </span>
             </div>
 
@@ -145,7 +145,7 @@ export default function DashboardLayout({
             {pathname !== "/analysis" && (
               <Link
                 href="/analysis"
-                className="flex items-center gap-1.5 rounded-lg bg-[#174b35] px-3.5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#103c2a]"
+                className="flex items-center gap-1.5 rounded-lg bg-[#174b35] px-3.5 py-2 text-xs leading-normal font-semibold whitespace-nowrap shrink-0 text-white transition-colors hover:bg-[#103c2a]"
               >
                 <Plus size={15} />
                 <span className="hidden sm:inline">{t("new_assessment")}</span>
@@ -158,10 +158,10 @@ export default function DashboardLayout({
                 {(user?.full_name || "SS").split(/\s+/).slice(0, 2).map((name) => name[0]).join("").toUpperCase()}
               </div>
               <div className="hidden lg:block text-left text-xs">
-                <p className="max-w-36 truncate font-semibold text-slate-800 leading-tight">{user?.full_name || "Loading account…"}</p>
-                <p className="text-[11px] text-slate-400 font-medium">{user?.roles[0] || "Verified account"}</p>
+                <p className="max-w-36 truncate font-semibold text-slate-800 leading-tight">{user?.full_name || tx("Loading account...")}</p>
+                <p className="text-[11px] text-slate-400 font-medium">{user?.roles[0] || tx("Verified account")}</p>
               </div>
-              <button type="button" onClick={() => void signOut()} className="ml-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900" aria-label="Sign out" title="Sign out"><LogOut size={17} /></button>
+              <button type="button" onClick={() => void signOut()} className="ml-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900" aria-label={tx("Sign out")} title={tx("Sign out")}><LogOut size={17} /></button>
             </div>
           </div>
         </header>

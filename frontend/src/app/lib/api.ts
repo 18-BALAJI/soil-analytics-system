@@ -185,6 +185,13 @@ export interface SoilAdvisory {
     recommended_urea_kg_ha: number;
     recommended_dap_kg_ha: number;
     recommended_mop_kg_ha: number;
+    application_schedule?: Array<{
+      stage: string;
+      urea_kg_ha: number;
+      dap_kg_ha: number;
+      mop_kg_ha: number;
+      timing: string;
+    }>;
   };
 }
 
@@ -460,6 +467,7 @@ export interface FullAssessmentResult {
   record: SoilRecord;
   images: SoilImage[];
   fusion_mode: string;
+  ml_soil_fertility?: SoilFertilityPrediction | null;
   cnn_soil_classification?: {
     available: boolean;
     status: string;

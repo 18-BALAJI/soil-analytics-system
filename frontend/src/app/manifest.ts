@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "SoilSense AI — Soil Analytics & Crop Advisory",
     short_name: "SoilSense AI",
     description:
-      "Mobile-first AI soil health diagnostics, nutrient assessment, and crop advisory in English, Hindi, and Kannada.",
+      "Mobile-first AI soil health diagnostics, nutrient assessment, and crop advisory across 16 regional and global languages.",
     start_url: "/dashboard",
     display: "standalone",
     orientation: "portrait-primary",

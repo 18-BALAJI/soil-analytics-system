@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState } from "react";
+import { lookupUiTranslation, translateDynamicTerm } from "./translations";
 
 export type AppLanguage =
   | "en"
@@ -490,17 +491,37 @@ const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
 };
 
 const VALID_CODES = new Set<string>(SUPPORTED_LANGUAGES.map((l) => l.code));
+const RTL_CODES = new Set<string>(["ur", "ar"]);
 
 interface I18nContextValue {
   lang: AppLanguage;
   setLang: (lang: AppLanguage) => void;
   t: (key: string) => string;
+  tx: (textOrKey: string) => string;
+  translateTerm: (value?: string | null) => string;
+}
+
+function translateFromKeyOrText(lang: AppLanguage, textOrKey: string): string {
+  const activeDict = DICTIONARY[lang];
+  if (activeDict && textOrKey in activeDict) {
+    return activeDict[textOrKey];
+  }
+  const uiTranslated = lookupUiTranslation(lang, textOrKey);
+  if (uiTranslated !== textOrKey) {
+    return uiTranslated;
+  }
+  if (textOrKey in DICTIONARY.en) {
+    return DICTIONARY.en[textOrKey];
+  }
+  return textOrKey;
 }
 
 const I18nContext = createContext<I18nContextValue>({
   lang: "en",
   setLang: () => undefined,
-  t: (key) => DICTIONARY.en[key] || key,
+  t: (key) => translateFromKeyOrText("en", key),
+  tx: (textOrKey) => translateFromKeyOrText("en", textOrKey),
+  translateTerm: (value) => translateDynamicTerm("en", value),
 });
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
@@ -513,6 +534,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
         const timer = window.setTimeout(() => {
           setLangState(saved as AppLanguage);
           document.documentElement.lang = saved;
+          document.documentElement.dir = RTL_CODES.has(saved) ? "rtl" : "ltr";
         }, 0);
         return () => window.clearTimeout(timer);
       }
@@ -526,17 +548,26 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     try {
       window.localStorage.setItem("soil_lang", next);
       document.documentElement.lang = next;
+      document.documentElement.dir = RTL_CODES.has(next) ? "rtl" : "ltr";
     } catch {
       // Ignore storage failures
     }
   }
 
   function t(key: string): string {
-    return DICTIONARY[lang]?.[key] || DICTIONARY.en[key] || key;
+    return translateFromKeyOrText(lang, key);
+  }
+
+  function tx(textOrKey: string): string {
+    return translateFromKeyOrText(lang, textOrKey);
+  }
+
+  function translateTerm(value?: string | null): string {
+    return translateDynamicTerm(lang, value);
   }
 
   return (
-    <I18nContext.Provider value={{ lang, setLang, t }}>
+    <I18nContext.Provider value={{ lang, setLang, t, tx, translateTerm }}>
       {children}
     </I18nContext.Provider>
   );

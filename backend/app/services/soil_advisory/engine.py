@@ -373,6 +373,30 @@ def evaluate_soil_health(
     dap_rec = round(p_deficit * 2.17, 1)
     mop_rec = round(k_deficit * 1.67, 1)
 
+    application_schedule = [
+        {
+            "stage": "Basal Application (At Sowing / Transplanting)",
+            "urea_kg_ha": round(urea_rec * 0.50, 1),
+            "dap_kg_ha": dap_rec,
+            "mop_kg_ha": mop_rec,
+            "timing": "Day 0 — incorporate into root zone before sowing.",
+        },
+        {
+            "stage": "First Top-Dressing (Vegetative / Tillering Stage)",
+            "urea_kg_ha": round(urea_rec * 0.25, 1),
+            "dap_kg_ha": 0.0,
+            "mop_kg_ha": 0.0,
+            "timing": "21–30 days after sowing during active moisture.",
+        },
+        {
+            "stage": "Second Top-Dressing (Panicle / Flowering Stage)",
+            "urea_kg_ha": round(urea_rec - round(urea_rec * 0.50, 1) - round(urea_rec * 0.25, 1), 1),
+            "dap_kg_ha": 0.0,
+            "mop_kg_ha": 0.0,
+            "timing": "45–60 days after sowing to minimize leaching loss.",
+        },
+    ]
+
     return {
         "overall_shi": overall_shi,
         "rating": rating,
@@ -429,5 +453,6 @@ def evaluate_soil_health(
             "recommended_urea_kg_ha": urea_rec,
             "recommended_dap_kg_ha": dap_rec,
             "recommended_mop_kg_ha": mop_rec,
+            "application_schedule": application_schedule,
         },
     }

@@ -317,6 +317,16 @@ export default function SettingsPage() {
               </dd>
             </div>
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
+              <dt className="font-medium text-slate-500">NPK Concentration Regression (LUCAS)</dt>
+              <dd className={`font-semibold ${mlStatus?.npk_regression?.available ? "text-emerald-700" : "text-amber-700"}`}>
+                {mlStatus?.npk_regression
+                  ? mlStatus.npk_regression.available
+                    ? `${tx("Trained & Active")} (${mlStatus.npk_regression.targets?.join(", ") || "N/P/K"})`
+                    : mlStatus.npk_regression.status
+                  : tx("Checking...")}
+              </dd>
+            </div>
+            <div className="flex justify-between items-center py-2 border-b border-slate-100">
               <dt className="font-medium text-slate-500">{tx("Soil Fertility Model")}</dt>
               <dd className="font-mono font-bold text-emerald-700">
                 {mlStatus?.soil_fertility_classifier?.available &&

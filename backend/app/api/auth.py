@@ -29,39 +29,15 @@ CSRF_COOKIE = "soil_csrf"
 
 
 def _identify(raw: str) -> tuple[str, str]:
-    value = raw.strip()
-    if "@" in value:
-        cleaned = value.casefold()
-        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", cleaned):
-            raise HTTPException(422, "Enter a valid email address.")
-        return cleaned, "email"
-    try:
-        import phonenumbers
-    except ImportError:
-        phonenumbers = None
-    if phonenumbers is not None:
-        try:
-            number = phonenumbers.parse(value, None)
-            if not phonenumbers.is_valid_number(number):
-                raise ValueError
-            return phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.E164), "phone"
-        except Exception as exc:
-            raise HTTPException(422, "Enter a valid phone number in international format, such as +919876543210.") from exc
-    else:
-        # This strict E.164 fallback keeps development startup possible until
-        # the declared phone validation dependency is installed.
-        digits = value.replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
-        if not re.fullmatch(r"\+[1-9]\d{7,14}", digits):
-            raise HTTPException(422, "Enter a valid phone number in international format, such as +919876543210.")
-        if digits.startswith("+91") and not re.fullmatch(r"\+91[6-9]\d{9}", digits):
-            raise HTTPException(422, "Enter a valid Indian mobile number.")
-        return digits, "phone"
+    cleaned = raw.strip().casefold()
+    if not cleaned or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", cleaned):
+        raise HTTPException(422, "Enter a valid email address.")
+    return cleaned, "email"
 
 
 def _user_by_identifier(db: Session, identifier: str, kind: str) -> User | None:
-    if kind == "email":
-        return db.query(User).filter(User.normalized_email == identifier).first()
-    return db.query(User).filter(User.phone_number == identifier).first()
+    _ = kind
+    return db.query(User).filter(User.normalized_email == identifier).first()
 
 
 def _check_rate(db: Session, request: Request) -> None:
@@ -226,32 +202,39 @@ def _consume_otp(db: Session, identifier: str, purpose: str, code: str, request:
 def register(payload: RegisterInput, request: Request, response: Response, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     check_origin(request)
     _check_rate(db, request)
-    identifier, kind = _identify(payload.email or payload.phone_number or "")
+    identifier, kind = _identify(payload.email)
     require_delivery_configured(kind)
     existing = _user_by_identifier(db, identifier, kind)
-    message = {"message": "Registration request accepted. A code may arrive if the identifier is eligible and provider delivery succeeds."}
-    # Identical response for an existing identifier avoids account enumeration.
-    # If the account exists but is still unverified, allow re-issuing the OTP once cooldown elapsed.
+    message = {"message": "Registration request accepted. A verification code has been sent to your email address."}
+    # If an active or already-verified account exists for this email, reject clearly with 409 Conflict
+    # so the UI alerts the user instead of silently redirecting to OTP verification.
     if existing:
-        if existing.is_active:
-            return message
+        already_registered = (
+            existing.is_active
+            or existing.is_email_verified
+            or existing.last_login_at is not None
+        )
+        if already_registered:
+            raise HTTPException(
+                status_code=409,
+                detail="An account with this email address already exists. Please sign in or reset your password.",
+            )
         try:
             code = _issue_otp(db, existing, identifier, kind, "register")
         except HTTPException as exc:
             if exc.status_code == 429:
                 return message
             raise
-        if not existing.is_email_verified and not existing.is_phone_verified and existing.last_login_at is None:
-            existing.full_name = payload.full_name.strip()
-            existing.password_hash = hash_password(payload.password)
+        existing.full_name = payload.full_name.strip()
+        existing.password_hash = hash_password(payload.password)
         _deliver(db, identifier, kind, code, "register", request, background_tasks)
         return message
     role = db.query(Role).filter(Role.name == "FARMER").one()
     user = User(
         full_name=payload.full_name.strip(),
-        email=identifier if kind == "email" else None,
-        normalized_email=identifier if kind == "email" else None,
-        phone_number=identifier if kind == "phone" else None,
+        email=identifier,
+        normalized_email=identifier,
+        phone_number=None,
         password_hash=hash_password(payload.password),
         roles=[role],
     )
@@ -260,7 +243,10 @@ def register(payload: RegisterInput, request: Request, response: Response, backg
         db.flush()
     except IntegrityError:
         db.rollback()
-        return message
+        raise HTTPException(
+            status_code=409,
+            detail="An account with this email address already exists. Please sign in or reset your password.",
+        )
     code = _issue_otp(db, user, identifier, kind, "register")
     _deliver(db, identifier, kind, code, "register", request, background_tasks)
     return message
@@ -276,7 +262,7 @@ def send_otp(payload: SendOtpInput, request: Request, background_tasks: Backgrou
     user = _user_by_identifier(db, identifier, kind)
     purpose = payload.purpose
     # Keep status and response shape identical for identifiers that cannot receive a code.
-    verified = bool(user and (user.is_email_verified if kind == "email" else user.is_phone_verified))
+    verified = bool(user and user.is_email_verified)
     unverified_pending = bool(user and not user.is_active and not verified and user.last_login_at is None)
     allowed = bool(user and (
         (purpose == "register" and not user.is_active)
@@ -295,7 +281,7 @@ def send_otp(payload: SendOtpInput, request: Request, background_tasks: Backgrou
     return {"message": "Request accepted. A code may arrive if the account is eligible and provider delivery succeeds."}
 
 
-@router.post("/login", summary="Verify email or mobile number and password to establish session")
+@router.post("/login", summary="Verify email address and password to establish session")
 def login(payload: LoginInput, request: Request, response: Response, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     check_origin(request)
     _check_rate(db, request)
@@ -305,9 +291,9 @@ def login(payload: LoginInput, request: Request, response: Response, background_
     if not user or not verify_password(payload.password, user.password_hash):
         db.add(LoginAuditLog(user_id=user.id if user else None, event_type="login_failed", identifier_hash=hashlib.sha256(identifier.encode()).hexdigest(), ip_address=request.client.host if request.client else None))
         db.commit()
-        raise HTTPException(401, "Invalid email/mobile number or password.")
+        raise HTTPException(401, "Invalid email address or password.")
 
-    verified = user.is_email_verified if kind == "email" else user.is_phone_verified
+    verified = user.is_email_verified
     unverified_pending = not user.is_active and not verified and user.last_login_at is None
     if not user.is_active and not unverified_pending:
         db.add(LoginAuditLog(user_id=user.id, event_type="login_failed", identifier_hash=hashlib.sha256(identifier.encode()).hexdigest(), ip_address=request.client.host if request.client else None))
@@ -326,7 +312,7 @@ def login(payload: LoginInput, request: Request, response: Response, background_
                     content={
                         "verification_required": True,
                         "purpose": otp_purpose,
-                        "message": "Your account is not verified yet. Enter the 6-digit code sent to your email or mobile number.",
+                        "message": "Your email is not verified yet. Enter the 6-digit code sent to your email address.",
                     },
                 )
             raise
@@ -359,12 +345,12 @@ def verify_otp(payload: OtpVerifyInput, request: Request, response: Response, db
         db.commit()
         raise HTTPException(400, "The code is invalid or expired.")
     if payload.purpose == "register":
-        setattr(user, "is_email_verified" if kind == "email" else "is_phone_verified", True)
+        user.is_email_verified = True
         user.is_active = True
     elif not user.is_active:
-        verified = user.is_email_verified if kind == "email" else user.is_phone_verified
+        verified = user.is_email_verified
         if not verified and user.last_login_at is None:
-            setattr(user, "is_email_verified" if kind == "email" else "is_phone_verified", True)
+            user.is_email_verified = True
             user.is_active = True
         else:
             db.commit()

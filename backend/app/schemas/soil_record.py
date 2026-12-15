@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 class SoilRecordCreate(BaseModel):
     sample_code: str = Field(min_length=2, max_length=100)
     farm_field: str | None = Field(default=None, max_length=255)
+    field_id: int | None = Field(default=None, ge=1)
 
     nitrogen: float = Field(ge=0, le=2000)
     phosphorus: float = Field(ge=0, le=2000)
@@ -27,6 +28,7 @@ class SoilRecordCreate(BaseModel):
 class SoilRecordUpdate(BaseModel):
     sample_code: str | None = Field(default=None, min_length=2, max_length=100)
     farm_field: str | None = Field(default=None, max_length=255)
+    field_id: int | None = Field(default=None, ge=1)
     nitrogen: float | None = Field(default=None, ge=0, le=2000)
     phosphorus: float | None = Field(default=None, ge=0, le=2000)
     potassium: float | None = Field(default=None, ge=0, le=2000)
@@ -47,6 +49,7 @@ class SoilRecordResponse(BaseModel):
     id: int
     sample_code: str
     farm_field: str | None = None
+    field_id: int | None = None
 
     nitrogen: float
     phosphorus: float

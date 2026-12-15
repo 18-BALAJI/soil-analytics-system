@@ -14,6 +14,7 @@ from backend.app.api.advisory import router as advisory_router
 from backend.app.api.assessments import router as assessments_router
 from backend.app.api.auth import router as auth_router
 from backend.app.api.admin import router as admin_router
+from backend.app.api.fields import router as fields_router
 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import Request
@@ -24,6 +25,7 @@ from backend.app.services.ml import (
     get_cnn_status,
     get_fertility_status,
     get_foliar_cnn_status,
+    get_regression_status,
 )
 from backend.app.services.storage import get_storage_status
 
@@ -118,6 +120,7 @@ app.include_router(advisory_router)
 app.include_router(assessments_router)
 app.include_router(auth_router)
 app.include_router(admin_router)
+app.include_router(fields_router)
 
 
 @app.get("/", tags=["System"], summary="API welcome and status")
@@ -165,6 +168,7 @@ def health_check():
         "cnn_classifier": get_cnn_status(),
         "foliar_npk_classifier": get_foliar_cnn_status(),
         "soil_fertility_classifier": get_fertility_status(),
+        "npk_regression": get_regression_status(),
         "version": app.version,
         "migration_head": migration_head,
     }

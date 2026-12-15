@@ -31,6 +31,7 @@ data/labels/*
 !data/labels/foliar_manifest.json
 !data/labels/soil_fertility_manifest.json
 !data/labels/soil_texture_manifest.json
+!data/labels/lucas_npk_manifest.json
 
 # Uploaded files
 uploads/

@@ -384,7 +384,7 @@ export default function AnalysisPage() {
         utter.onend = () => setSpeaking(false);
         utter.onerror = () => setSpeaking(false);
         window.speechSynthesis.speak(utter);
-        setVoiceNote(`${LANGUAGE_NAMES[lang]} readout`);
+        setVoiceNote(`Browser speech fallback (${LANGUAGE_NAMES[lang]}) — Sarvam AI cloud key unavailable`);
         return;
       }
       setVoiceNote(res.text);
@@ -601,7 +601,7 @@ export default function AnalysisPage() {
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            Full Lab + Photo Assessment
+            {tx("Full Lab + Photo Assessment")}
           </button>
           <button
             type="button"
@@ -1556,10 +1556,10 @@ export default function AnalysisPage() {
                         <div className="flex items-center justify-between">
                           <div>
                             <span className="font-bold text-slate-900 text-sm">
-                              {crop.name}
+                              {translateTerm(crop.name)}
                             </span>
                             <span className="text-[11px] text-slate-400 ml-2">
-                              {crop.season}
+                              {translateTerm(crop.season)}
                             </span>
                           </div>
                           <span
@@ -1571,14 +1571,14 @@ export default function AnalysisPage() {
                                 : "bg-amber-100 text-amber-800"
                             }`}
                           >
-                            {crop.suitability_score}% Match
+                            {crop.suitability_score}% {tx("Match")}
                           </span>
                         </div>
                         <p className="mt-1 text-[11px] text-slate-500 leading-normal">
-                          {crop.description}
+                          {crop.match_explanation || crop.description}
                         </p>
                         <div className="mt-2 rounded-lg bg-emerald-50/60 p-2 text-[11px] text-emerald-900 font-medium border border-emerald-100">
-                          <span className="font-bold text-emerald-950">Nutrient Plan: </span>
+                          <span className="font-bold text-emerald-950">{tx("Nutrient Plan")}: </span>
                           {crop.fertilizer_plan}
                         </div>
                       </div>
@@ -1798,17 +1798,120 @@ export default function AnalysisPage() {
                   ))}
                 </div>
               ) : (
-                <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/60 p-3 text-[11px] text-amber-900">
-                  <p className="font-bold">
-                    {mlPrediction?.status ||
-                      mlStatus?.status ||
-                      "NOT_TRAINED: INSUFFICIENT_VALIDATED_LABELS"}
-                  </p>
-                  <p className="mt-1 text-amber-800 leading-relaxed">
-                    {mlPrediction?.message ||
-                      mlStatus?.reason ||
-                      "No trained ML model is available; rule-based outputs above are heuristic only."}
-                  </p>
+                <div className="mt-3 space-y-2.5 rounded-xl border border-amber-200/80 bg-amber-50/60 p-3 text-[11px] text-amber-900">
+                  <div>
+                    <p className="font-bold">
+                      {mlPrediction?.status ||
+                        mlStatus?.status ||
+                        "NOT_TRAINED: INSUFFICIENT_VALIDATED_LABELS"}
+                    </p>
+                    <p className="mt-1 text-amber-800 leading-relaxed">
+                      {mlPrediction?.message ||
+                        mlStatus?.reason ||
+                        "No trained direct classifier is available; see validated concentration regression & rule-based outputs."}
+                    </p>
+                  </div>
+
+                  {mlPrediction?.npk_regression?.available && mlPrediction.npk_regression.nutrients && (
+                    <div className="rounded-lg border border-indigo-200 bg-white p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-indigo-800">
+                          {tx("Path B/C: ML Regression + Agronomic Thresholds")}
+                        </span>
+                        <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-bold text-indigo-800">
+                          v{mlPrediction.npk_regression.model_version || "1.0.0"}
+                        </span>
+                      </div>
+
+                      {mlPrediction.npk_regression.ood_detected &&
+                        mlPrediction.npk_regression.ood_warnings &&
+                        mlPrediction.npk_regression.ood_warnings.length > 0 && (
+                          <div className="rounded border border-amber-300 bg-amber-50 p-2 text-[10px] text-amber-900">
+                            <p className="font-bold">Out-of-Distribution / Uncertainty Notice</p>
+                            <p className="mt-0.5">{mlPrediction.npk_regression.ood_warnings[0]}</p>
+                          </div>
+                        )}
+
+                      <div className="space-y-1.5">
+                        {(["nitrogen", "phosphorus", "potassium"] as const).map((nutrient) => {
+                          const item = mlPrediction.npk_regression?.nutrients?.[nutrient];
+                          if (!item) return null;
+                          const st = item.threshold_interpretation?.status;
+                          const badgeCls =
+                            st === "Deficient"
+                              ? "bg-rose-100 text-rose-800"
+                              : st === "Excessive"
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-emerald-100 text-emerald-800";
+                          return (
+                            <div
+                              key={nutrient}
+                              className="rounded-lg border border-slate-200 bg-slate-50/70 p-2 text-[10px] space-y-1"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold capitalize text-slate-900">
+                                  {translateTerm(nutrient === "nitrogen" ? "Nitrogen (N)" : nutrient === "phosphorus" ? "Phosphorus (P)" : "Potassium (K)")}
+                                </span>
+                                {item.available && st ? (
+                                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeCls}`}>
+                                    {translateTerm(st)}
+                                  </span>
+                                ) : (
+                                  <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                                    Withheld (Low R²)
+                                  </span>
+                                )}
+                              </div>
+                              {item.available ? (
+                                <>
+                                  <div className="flex items-center justify-between text-slate-700">
+                                    <span className="font-semibold">
+                                      Est. {item.predicted_concentration} {item.unit}
+                                    </span>
+                                    {item.prediction_interval_80pct && (
+                                      <span className="text-slate-500">
+                                        80% PI: {item.prediction_interval_80pct.lower}–{item.prediction_interval_80pct.upper} {item.unit}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-slate-500 leading-snug">{item.lab_method}</p>
+                                  {item.limitations && item.limitations[0] && (
+                                    <p className="text-[9px] text-slate-400 leading-snug">{item.limitations[0]}</p>
+                                  )}
+                                </>
+                              ) : (
+                                <p className="text-slate-500 leading-snug">{item.reason}</p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {mlPrediction?.rule_based_fallback && (
+                    <div className="rounded-lg border border-amber-200 bg-white/80 p-2.5 space-y-1.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-amber-800">
+                        {tx("Rule-Based NPK Fallback (Not ML)")} — {mlPrediction.rule_based_fallback.unit}
+                      </p>
+                      <div className="grid grid-cols-3 gap-1.5 text-center">
+                        {(
+                          [
+                            ["N", mlPrediction.rule_based_fallback.assessments.nitrogen_status],
+                            ["P", mlPrediction.rule_based_fallback.assessments.phosphorus_status],
+                            ["K", mlPrediction.rule_based_fallback.assessments.potassium_status],
+                          ] as const
+                        ).map(([sym, item]) => (
+                          <div key={sym} className="rounded bg-amber-50 px-1.5 py-1 border border-amber-100">
+                            <span className="block text-[10px] font-bold text-slate-600">{sym}</span>
+                            <span className="block font-bold text-amber-900">
+                              {translateTerm(item.classification)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

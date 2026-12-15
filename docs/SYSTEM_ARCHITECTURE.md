@@ -1,3 +1,5 @@
+> **SUPERSEDED HISTORICAL DOCUMENT**: Retained for historical context. See [FINAL_SYSTEM_ARCHITECTURE.md](FINAL_SYSTEM_ARCHITECTURE.md) for the current canonical architecture (including `soil_fields`, Alembic `b4e8c2d91f30`, rule-based NPK fallback, chronological trends, and cloud storage retrieval/deletion).
+
 # System Architecture Overview
 
 ## 1. Platform Summary

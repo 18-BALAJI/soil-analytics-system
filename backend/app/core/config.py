@@ -75,10 +75,10 @@ class Settings(BaseSettings):
         if self.APP_ENV.lower() == "production":
             if len(self.SECRET_KEY) < 32 or len(self.OTP_HASH_SECRET) < 32:
                 raise ValueError("Production requires SECRET_KEY and OTP_HASH_SECRET with at least 32 characters.")
-            if self.EMAIL_OTP_PROVIDER != "smtp" or self.SMS_PROVIDER != "2factor":
-                raise ValueError("Production requires SMTP email OTP and SMS_PROVIDER=2factor.")
-            if not self.SMTP_HOST or not self.EMAIL_FROM or not self.SMS_API_KEY:
-                raise ValueError("Production SMTP_HOST, EMAIL_FROM, and SMS_API_KEY are required.")
+            if self.EMAIL_OTP_PROVIDER != "smtp":
+                raise ValueError("Production requires SMTP email OTP.")
+            if not self.SMTP_HOST or not self.EMAIL_FROM:
+                raise ValueError("Production SMTP_HOST and EMAIL_FROM are required.")
             if self.SMTP_USERNAME and not self.SMTP_PASSWORD:
                 raise ValueError("SMTP_PASSWORD is required when SMTP_USERNAME is set.")
             if self.OTP_DELIVERY_PROVIDER == "console":

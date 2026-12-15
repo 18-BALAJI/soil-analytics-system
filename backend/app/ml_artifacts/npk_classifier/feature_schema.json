@@ -1,0 +1,130 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_source": "Processed LUCAS Topsoil Survey (Zenodo 22845926)",
+  "feature_columns": [
+    "ph",
+    "organic_matter",
+    "awc",
+    "clay",
+    "silt",
+    "sand",
+    "coarse",
+    "bulk_density",
+    "caco3",
+    "elevation",
+    "tmean_y",
+    "ptot_y"
+  ],
+  "feature_units": {
+    "ph": "0-14 (pH_H2O)",
+    "organic_matter": "% (Van Bemmelen OC/10 * 1.724)",
+    "awc": "fraction 0-1 (Available Water Capacity)",
+    "clay": "%",
+    "silt": "%",
+    "sand": "%",
+    "coarse": "%",
+    "bulk_density": "g/cm3",
+    "caco3": "g/kg",
+    "elevation": "m",
+    "tmean_y": "deg C",
+    "ptot_y": "mm/year"
+  },
+  "feature_quantiles": {
+    "ph": {
+      "p01": 3.81,
+      "p05": 4.11,
+      "median": 6.18,
+      "p95": 8.12,
+      "p99": 8.35,
+      "non_null_pct": 100.0
+    },
+    "organic_matter": {
+      "p01": 0.6034,
+      "p05": 1.1206,
+      "median": 3.5859,
+      "p95": 31.3475,
+      "p99": 83.469,
+      "non_null_pct": 100.0
+    },
+    "awc": {
+      "p01": 0.0524,
+      "p05": 0.0593,
+      "median": 0.0904,
+      "p95": 0.1263,
+      "p99": 0.1438,
+      "non_null_pct": 100.0
+    },
+    "clay": {
+      "p01": 0.0,
+      "p05": 2.0,
+      "median": 17.0,
+      "p95": 42.0,
+      "p99": 55.0,
+      "non_null_pct": 100.0
+    },
+    "silt": {
+      "p01": 0.0,
+      "p05": 4.0,
+      "median": 38.0,
+      "p95": 68.0,
+      "p99": 79.0,
+      "non_null_pct": 100.0
+    },
+    "sand": {
+      "p01": 0.0,
+      "p05": 2.0,
+      "median": 37.4997,
+      "p95": 85.0,
+      "p99": 93.0,
+      "non_null_pct": 100.0
+    },
+    "coarse": {
+      "p01": 1.0,
+      "p05": 2.0,
+      "median": 11.0,
+      "p95": 36.0,
+      "p99": 52.0,
+      "non_null_pct": 100.0
+    },
+    "bulk_density": {
+      "p01": 0.8894,
+      "p05": 0.9765,
+      "median": 1.2164,
+      "p95": 1.4649,
+      "p99": 1.5169,
+      "non_null_pct": 100.0
+    },
+    "caco3": {
+      "p01": 0.0,
+      "p05": 0.0,
+      "median": 1.0,
+      "p95": 376.2,
+      "p99": 617.0,
+      "non_null_pct": 98.87
+    },
+    "elevation": {
+      "p01": 0.0,
+      "p05": 2.2,
+      "median": 21.6,
+      "p95": 111.965,
+      "p99": 148.253,
+      "non_null_pct": 100.0
+    },
+    "tmean_y": {
+      "p01": 1.0417,
+      "p05": 3.1583,
+      "median": 10.1333,
+      "p95": 16.4417,
+      "p99": 18.3417,
+      "non_null_pct": 100.0
+    },
+    "ptot_y": {
+      "p01": 345.6247,
+      "p05": 424.2705,
+      "median": 674.18,
+      "p95": 1250.29,
+      "p99": 1653.7884,
+      "non_null_pct": 100.0
+    }
+  }
+}

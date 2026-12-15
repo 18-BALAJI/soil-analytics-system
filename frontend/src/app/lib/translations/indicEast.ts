@@ -45,9 +45,9 @@ export const BN_UI: UiLocale = {
     "মাটি পরীক্ষা, ছবি ও সুপারিশ পরিচালনা করতে সাইন ইন করুন।",
   "Welcome back": "আবার স্বাগতম",
   "Sign in to your SoilSense account": "আপনার SoilSense অ্যাকাউন্টে সাইন ইন করুন",
-  "Sign in with your email or mobile number and password.":
-    "আপনার ইমেইল বা মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে সাইন ইন করুন।",
-  "Email or mobile number": "ইমেইল বা মোবাইল নম্বর",
+  "Sign in with your email address and password.":
+    "আপনার ইমেইল ও পাসওয়ার্ড দিয়ে সাইন ইন করুন।",
+  "Email address": "ইমেইল ঠিকানা",
   "Password": "পাসওয়ার্ড",
   "Keep me signed in for 30 days": "৩০ দিনের জন্য সাইন ইন রাখুন",
   "Forgot password?": "পাসওয়ার্ড ভুলে গেছেন?",
@@ -378,9 +378,9 @@ export const OR_UI: UiLocale = {
     "ମାଟି ପରୀକ୍ଷା, ଛବି ଓ ସୁପାରିଶ ପରିଚାଳନା କରିବାକୁ ସାଇନ୍ ଇନ୍ କରନ୍ତୁ।",
   "Welcome back": "ପୁଣି ସ୍ୱାଗତ",
   "Sign in to your SoilSense account": "ଆପଣଙ୍କ SoilSense ଖାତାରେ ସାଇନ୍ ଇନ୍ କରନ୍ତୁ",
-  "Sign in with your email or mobile number and password.":
-    "ଆପଣଙ୍କ ଇମେଲ୍ କିମ୍ବା ମୋବାଇଲ୍ ନମ୍ବର ଓ ପାସୱାର୍ଡ ଦେଇ ସାଇନ୍ ଇନ୍ କରନ୍ତୁ।",
-  "Email or mobile number": "ଇମେଲ୍ କିମ୍ବା ମୋବାଇଲ୍ ନମ୍ବର",
+  "Sign in with your email address and password.":
+    "ଆପଣଙ୍କ ଇମେଲ୍ ଓ ପାସୱାର୍ଡ ଦେଇ ସାଇନ୍ ଇନ୍ କରନ୍ତୁ।",
+  "Email address": "ଇମେଲ୍ ଠିକଣା",
   "Password": "ପାସୱାର୍ଡ",
   "Keep me signed in for 30 days": "ମୋତେ ୩୦ ଦିନ ପାଇଁ ସାଇନ୍ ଇନ୍ ରଖନ୍ତୁ",
   "Forgot password?": "ପାସୱାର୍ଡ ଭୁଲିଗଲେ କି?",
@@ -711,9 +711,9 @@ export const AS_UI: UiLocale = {
     "মাটি পৰীক্ষা, ছবি আৰু পৰামৰ্শ পৰিচালনা কৰিবলৈ ছাইন ইন কৰক।",
   "Welcome back": "পুনৰ স্বাগতম",
   "Sign in to your SoilSense account": "আপোনাৰ SoilSense একাউণ্টত ছাইন ইন কৰক",
-  "Sign in with your email or mobile number and password.":
-    "আপোনাৰ ইমেইল বা মোবাইল নম্বৰ আৰু পাছৱৰ্ডেৰে ছাইন ইন কৰক।",
-  "Email or mobile number": "ইমেইল বা মোবাইল নম্বৰ",
+  "Sign in with your email address and password.":
+    "আপোনাৰ ইমেইল আৰু পাছৱৰ্ডেৰে ছাইন ইন কৰক।",
+  "Email address": "ইমেইল ঠিকনা",
   "Password": "পাছৱৰ্ড",
   "Keep me signed in for 30 days": "মোক ৩০ দিনৰ বাবে ছাইন ইন ৰাখক",
   "Forgot password?": "পাছৱৰ্ড পাহৰিছে নেকি?",

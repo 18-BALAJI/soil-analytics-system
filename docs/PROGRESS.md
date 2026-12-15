@@ -1,3 +1,5 @@
+> **SUPERSEDED HISTORICAL LOG**: Retained for week-by-week historical context. See [FINAL_PROJECT_COMPLETION_REPORT.md](FINAL_PROJECT_COMPLETION_REPORT.md) and [ANTIGRAVITY_IMPLEMENTATION_PROGRESS.md](ANTIGRAVITY_IMPLEMENTATION_PROGRESS.md) for current reconciled verification status.
+
 # SoilSense AI Implementation Progress
 
 ## Completed Weeks & Milestones

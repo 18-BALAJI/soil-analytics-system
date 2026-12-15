@@ -346,6 +346,35 @@ def evaluate_soil_health(
         else:
             category = "Not Recommended"
 
+        limiting_factors: list[str] = []
+        if ph < crop["ideal_ph"][0] or ph > crop["ideal_ph"][1]:
+            limiting_factors.append(
+                f"Soil pH ({ph:.1f}) outside ideal {crop['ideal_ph'][0]}-{crop['ideal_ph'][1]} window"
+            )
+        if nitrogen < crop["ideal_n"][0]:
+            limiting_factors.append(
+                f"Nitrogen ({nitrogen:.0f} mg/kg) below target {crop['ideal_n'][0]}-{crop['ideal_n'][1]} mg/kg"
+            )
+        if phosphorus < crop["ideal_p"][0]:
+            limiting_factors.append(
+                f"Phosphorus ({phosphorus:.0f} mg/kg) below target {crop['ideal_p'][0]}-{crop['ideal_p'][1]} mg/kg"
+            )
+        if potassium < crop["ideal_k"][0]:
+            limiting_factors.append(
+                f"Potassium ({potassium:.0f} mg/kg) below target {crop['ideal_k'][0]}-{crop['ideal_k'][1]} mg/kg"
+            )
+        if moisture < crop["ideal_moisture"][0] or moisture > crop["ideal_moisture"][1]:
+            limiting_factors.append(
+                f"Moisture ({moisture:.0f}%) outside {crop['ideal_moisture'][0]}-{crop['ideal_moisture'][1]}% range"
+            )
+
+        if not limiting_factors:
+            match_explanation = (
+                f"pH, N-P-K, and moisture all align cleanly with {crop['name']} thresholds for {crop['season']}."
+            )
+        else:
+            match_explanation = f"Key adjustments for {crop['name']}: " + "; ".join(limiting_factors[:3]) + "."
+
         crop_evaluations.append({
             "id": crop["id"],
             "name": crop["name"],
@@ -355,23 +384,53 @@ def evaluate_soil_health(
             "recommendation_category": category,
             "description": crop["description"],
             "fertilizer_plan": crop["fertilizer_plan"],
+            "parameter_scores": {
+                "ph": round(ph_m, 1),
+                "nitrogen": round(n_m, 1),
+                "phosphorus": round(p_m, 1),
+                "potassium": round(k_m, 1),
+                "moisture": round(m_m, 1),
+            },
+            "limiting_factors": limiting_factors,
+            "match_explanation": match_explanation,
+            "regional_seasonal_note": (
+                f"General Indian/tropical cultivar heuristic for {crop['season']}; confirm local rainfall & variety with district KVK."
+            ),
         })
 
     crop_evaluations.sort(key=lambda c: c["suitability_score"], reverse=True)
 
-    # Fertilizer deficit calculation (rough kg/ha estimates for standard target yields)
+    # Fertilizer deficit calculation (kg/ha heuristic from mg/kg target gap)
+    # 1 mg/kg in topsoil (~15 cm plow layer, ~2.24M kg/ha) approximates ~2.24 kg/ha elemental reserve;
+    # conservative deficit gap rates below avoid over-dosing when DAP also contributes 18% Nitrogen.
     target_n = 140.0
     target_p = 50.0
     target_k = 75.0
 
-    n_deficit = max(0.0, round(target_n - nitrogen, 1))
-    p_deficit = max(0.0, round(target_p - phosphorus, 1))
-    k_deficit = max(0.0, round(target_k - potassium, 1))
+    n_deficit = max(0.0, round(target_n - nitrogen, 1)) if nitrogen <= 220 else 0.0
+    p_deficit = max(0.0, round(target_p - phosphorus, 1)) if phosphorus <= 120 else 0.0
+    k_deficit = max(0.0, round(target_k - potassium, 1)) if potassium <= 280 else 0.0
 
-    # Urea has 46% N, DAP has 46% P2O5 & 18% N, MOP has 60% K2O
-    urea_rec = round(n_deficit * 2.17, 1)
-    dap_rec = round(p_deficit * 2.17, 1)
-    mop_rec = round(k_deficit * 1.67, 1)
+    # DAP has 46% P2O5 and 18% N; credit DAP N toward elemental Nitrogen gap before Urea sizing
+    dap_rec = round(p_deficit * 2.17, 1) if phosphorus < 50 else 0.0
+    dap_n_credit = round(dap_rec * 0.18, 1)
+    net_n_gap = max(0.0, n_deficit - dap_n_credit)
+    urea_rec = round(net_n_gap * 2.17, 1) if nitrogen < 140 else 0.0
+    mop_rec = round(k_deficit * 1.67, 1) if potassium < 75 else 0.0
+
+    cautions: list[str] = []
+    if ph < 5.5 or ph > 8.0:
+        cautions.append(
+            f"Measured pH ({ph:.1f}) sits outside neutral range (5.5-8.0); amend pH (lime/gypsum) before heavy fertilizer outlays."
+        )
+    if nitrogen > 220 or phosphorus > 120 or potassium > 280:
+        cautions.append(
+            "One or more macronutrients exceed sufficiency limits; withhold matching chemical nutrient inputs to avoid leaching or micronutrient lockup."
+        )
+    if nitrogen < 60 or phosphorus < 20 or potassium < 50:
+        cautions.append(
+            "Severe nutrient deficit detected; confirm crop-specific target dose with an agronomist or district soil testing lab."
+        )
 
     application_schedule = [
         {
@@ -401,6 +460,12 @@ def evaluate_soil_health(
         "overall_shi": overall_shi,
         "rating": rating,
         "rating_color": rating_color,
+        "shi_methodology": {
+            "method": "rule_based_weighted_index",
+            "is_ml_prediction": False,
+            "weights": {"ph": 0.20, "nitrogen": 0.20, "phosphorus": 0.20, "potassium": 0.15, "organic_matter": 0.15, "moisture": 0.10},
+            "units": {"nitrogen": "mg/kg", "phosphorus": "mg/kg", "potassium": "mg/kg", "ph": "0-14", "organic_matter": "%", "moisture": "%"},
+        },
         "parameters": {
             "ph": {
                 "value": ph,
@@ -447,12 +512,16 @@ def evaluate_soil_health(
         },
         "crops": crop_evaluations,
         "fertilizer_recommendations": {
+            "method": "rule_based_balance_heuristic",
+            "units": "kg/ha product (from mg/kg soil deficit; DAP 18% N credited toward Urea)",
             "nitrogen_deficit_mg_kg": n_deficit,
             "phosphorus_deficit_mg_kg": p_deficit,
             "potassium_deficit_mg_kg": k_deficit,
+            "dap_nitrogen_credit_kg_ha": dap_n_credit,
             "recommended_urea_kg_ha": urea_rec,
             "recommended_dap_kg_ha": dap_rec,
             "recommended_mop_kg_ha": mop_rec,
+            "cautions": cautions,
             "application_schedule": application_schedule,
         },
     }

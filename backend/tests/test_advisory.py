@@ -22,6 +22,10 @@ def test_soil_health_optimal():
     top_crop = result["crops"][0]
     assert top_crop["suitability_score"] >= 80.0
     assert top_crop["recommendation_category"] == "Highly Recommended"
+    assert "parameter_scores" in top_crop
+    assert "match_explanation" in top_crop
+    assert "regional_seasonal_note" in top_crop
+    assert result["shi_methodology"]["is_ml_prediction"] is False
 
 
 def test_soil_health_acidic_deficient():
@@ -37,7 +41,26 @@ def test_soil_health_acidic_deficient():
     assert result["parameters"]["ph"]["level"] == "critical"
     assert "lime" in result["parameters"]["ph"]["advice"].lower()
     assert result["parameters"]["nitrogen"]["status"] == "Severely Deficient"
-    assert result["fertilizer_recommendations"]["recommended_urea_kg_ha"] > 0
+    fert = result["fertilizer_recommendations"]
+    assert fert["recommended_urea_kg_ha"] > 0
+    assert fert["dap_nitrogen_credit_kg_ha"] > 0
+    assert len(fert["cautions"]) >= 1
+
+
+def test_soil_health_withholds_fertilizer_for_excessive_nutrients():
+    result = evaluate_soil_health(
+        nitrogen=240.0,
+        phosphorus=140.0,
+        potassium=300.0,
+        ph=6.8,
+        organic_matter=3.2,
+        moisture=24.0,
+    )
+    fert = result["fertilizer_recommendations"]
+    assert fert["recommended_urea_kg_ha"] == 0.0
+    assert fert["recommended_dap_kg_ha"] == 0.0
+    assert fert["recommended_mop_kg_ha"] == 0.0
+    assert any("withhold" in c.lower() for c in fert["cautions"])
 
 
 def test_visual_texture_analysis(tmp_path):

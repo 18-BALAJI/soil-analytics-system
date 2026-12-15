@@ -1,0 +1,323 @@
+{
+  "evaluated_at": "2026-12-13T11:12:27.178908+00:00",
+  "random_seed": 42,
+  "min_test_r2_gate": 0.25,
+  "dataset_csv": "data/external/lucas_soil/lucas_npk_curated.csv",
+  "dataset_sha256": "a9a332db04b06ef5d928f1eb986d9d0d94612bd4bfe863314eedf04bb8388291",
+  "targets": {
+    "nitrogen": {
+      "unit": "g/kg",
+      "lab_method": "ISO 11261 modified Kjeldahl Total Nitrogen",
+      "sample_counts": {
+        "train": 48529,
+        "test": 12076
+      },
+      "selected_algorithm": "HistGradientBoosting_raw",
+      "dummy_median_baseline": {
+        "mae": 1.8383,
+        "rmse": 3.8977,
+        "r2": -0.1054
+      },
+      "cv_5fold_spatial_comparison": {
+        "HistGradientBoosting_raw": {
+          "cv_r2_mean": 0.9195,
+          "cv_r2_std": 0.0062,
+          "cv_mae_mean": 0.4807,
+          "cv_rmse_mean": 1.0491
+        },
+        "HistGradientBoosting_log1p": {
+          "cv_r2_mean": 0.9192,
+          "cv_r2_std": 0.0058,
+          "cv_mae_mean": 0.4724,
+          "cv_rmse_mean": 1.0506
+        },
+        "RandomForest_log1p": {
+          "cv_r2_mean": 0.9161,
+          "cv_r2_std": 0.0053,
+          "cv_mae_mean": 0.4856,
+          "cv_rmse_mean": 1.0709
+        },
+        "ExtraTrees_log1p": {
+          "cv_r2_mean": 0.9121,
+          "cv_r2_std": 0.0055,
+          "cv_mae_mean": 0.4971,
+          "cv_rmse_mean": 1.096
+        }
+      },
+      "test_mae": 0.4914,
+      "test_rmse": 1.0699,
+      "test_r2": 0.9167,
+      "residual_summary": {
+        "mean_bias": 0.0031,
+        "abs_p50": 0.2174,
+        "abs_p90": 1.0687
+      },
+      "subgroup_texture": {
+        "Coarse (Sandy)": {
+          "count": 2283,
+          "mae": 0.3823,
+          "rmse": 0.8964,
+          "r2": 0.9166
+        },
+        "Fine (Clay-rich)": {
+          "count": 1326,
+          "mae": 0.3667,
+          "rmse": 0.5476,
+          "r2": 0.9119
+        },
+        "Medium (Loamy)": {
+          "count": 8467,
+          "mae": 0.5404,
+          "rmse": 1.17,
+          "r2": 0.9153
+        }
+      },
+      "subgroup_climate": {
+        "Boreal / Alpine": {
+          "count": 2289,
+          "mae": 0.9574,
+          "rmse": 1.9241,
+          "r2": 0.9017
+        },
+        "Mediterranean / Semi-arid": {
+          "count": 1413,
+          "mae": 0.2555,
+          "rmse": 0.408,
+          "r2": 0.7663
+        },
+        "Temperate": {
+          "count": 8374,
+          "mae": 0.4038,
+          "rmse": 0.7814,
+          "r2": 0.9193
+        }
+      },
+      "feature_importance": {
+        "organic_matter": 0.9399,
+        "ph": 0.0273,
+        "ptot_y": 0.0144,
+        "tmean_y": 0.0054,
+        "caco3": 0.0033,
+        "elevation": 0.003,
+        "awc": 0.0022,
+        "clay": 0.0016,
+        "sand": 0.0015,
+        "bulk_density": 0.001,
+        "coarse": 0.0004,
+        "silt": 0.0001
+      },
+      "activated": true,
+      "interval_80pct_empirical_coverage": 0.7858
+    },
+    "potassium": {
+      "unit": "mg/kg",
+      "lab_method": "Extractable Potassium (ammonium acetate / LUCAS protocol)",
+      "sample_counts": {
+        "train": 48536,
+        "test": 12078
+      },
+      "selected_algorithm": "HistGradientBoosting_raw",
+      "dummy_median_baseline": {
+        "mae": 121.639,
+        "rmse": 218.1088,
+        "r2": -0.0733
+      },
+      "cv_5fold_spatial_comparison": {
+        "HistGradientBoosting_raw": {
+          "cv_r2_mean": 0.3576,
+          "cv_r2_std": 0.0228,
+          "cv_mae_mean": 87.1362,
+          "cv_rmse_mean": 158.1536
+        },
+        "HistGradientBoosting_log1p": {
+          "cv_r2_mean": 0.3187,
+          "cv_r2_std": 0.0248,
+          "cv_mae_mean": 82.6033,
+          "cv_rmse_mean": 162.892
+        },
+        "RandomForest_log1p": {
+          "cv_r2_mean": 0.3161,
+          "cv_r2_std": 0.0228,
+          "cv_mae_mean": 82.7014,
+          "cv_rmse_mean": 163.2043
+        },
+        "ExtraTrees_log1p": {
+          "cv_r2_mean": 0.291,
+          "cv_r2_std": 0.0217,
+          "cv_mae_mean": 83.9075,
+          "cv_rmse_mean": 166.1713
+        }
+      },
+      "test_mae": 89.3402,
+      "test_rmse": 171.333,
+      "test_r2": 0.3377,
+      "residual_summary": {
+        "mean_bias": 1.5706,
+        "abs_p50": 54.8346,
+        "abs_p90": 189.9197
+      },
+      "subgroup_texture": {
+        "Coarse (Sandy)": {
+          "count": 2284,
+          "mae": 47.4316,
+          "rmse": 95.3343,
+          "r2": 0.2704
+        },
+        "Fine (Clay-rich)": {
+          "count": 1326,
+          "mae": 136.9094,
+          "rmse": 196.04,
+          "r2": 0.3022
+        },
+        "Medium (Loamy)": {
+          "count": 8468,
+          "mae": 93.1951,
+          "rmse": 182.7566,
+          "r2": 0.2575
+        }
+      },
+      "subgroup_climate": {
+        "Boreal / Alpine": {
+          "count": 2290,
+          "mae": 58.8589,
+          "rmse": 115.3282,
+          "r2": 0.3915
+        },
+        "Mediterranean / Semi-arid": {
+          "count": 1413,
+          "mae": 129.9109,
+          "rmse": 204.0215,
+          "r2": 0.4215
+        },
+        "Temperate": {
+          "count": 8375,
+          "mae": 90.8299,
+          "rmse": 177.9739,
+          "r2": 0.2523
+        }
+      },
+      "feature_importance": {
+        "organic_matter": 0.2338,
+        "clay": 0.2072,
+        "ph": 0.1674,
+        "tmean_y": 0.1456,
+        "ptot_y": 0.1208,
+        "awc": 0.0504,
+        "caco3": 0.0395,
+        "bulk_density": 0.0229,
+        "elevation": 0.005,
+        "silt": 0.0043,
+        "coarse": 0.003,
+        "sand": 0.0
+      },
+      "activated": true,
+      "interval_80pct_empirical_coverage": 0.7804
+    }
+  },
+  "rejected_targets": {
+    "phosphorus": {
+      "unit": "mg/kg",
+      "lab_method": "ISO 11263 Olsen sodium bicarbonate extractable P",
+      "sample_counts": {
+        "train": 48204,
+        "test": 12003
+      },
+      "selected_algorithm": "HistGradientBoosting_raw",
+      "dummy_median_baseline": {
+        "mae": 20.321,
+        "rmse": 33.8513,
+        "r2": -0.067
+      },
+      "cv_5fold_spatial_comparison": {
+        "HistGradientBoosting_raw": {
+          "cv_r2_mean": 0.2258,
+          "cv_r2_std": 0.0117,
+          "cv_mae_mean": 17.4623,
+          "cv_rmse_mean": 26.0843
+        },
+        "HistGradientBoosting_log1p": {
+          "cv_r2_mean": 0.1032,
+          "cv_r2_std": 0.0073,
+          "cv_mae_mean": 16.9922,
+          "cv_rmse_mean": 28.0731
+        },
+        "RandomForest_log1p": {
+          "cv_r2_mean": 0.1239,
+          "cv_r2_std": 0.0095,
+          "cv_mae_mean": 16.7799,
+          "cv_rmse_mean": 27.7483
+        },
+        "ExtraTrees_log1p": {
+          "cv_r2_mean": 0.082,
+          "cv_r2_std": 0.0101,
+          "cv_mae_mean": 17.0995,
+          "cv_rmse_mean": 28.403
+        }
+      },
+      "test_mae": 17.9511,
+      "test_rmse": 29.4626,
+      "test_r2": 0.1917,
+      "residual_summary": {
+        "mean_bias": 0.3485,
+        "abs_p50": 12.9488,
+        "abs_p90": 34.7991
+      },
+      "subgroup_texture": {
+        "Coarse (Sandy)": {
+          "count": 2277,
+          "mae": 19.0588,
+          "rmse": 28.3834,
+          "r2": 0.29
+        },
+        "Fine (Clay-rich)": {
+          "count": 1322,
+          "mae": 17.2962,
+          "rmse": 32.5802,
+          "r2": 0.1304
+        },
+        "Medium (Loamy)": {
+          "count": 8404,
+          "mae": 17.7539,
+          "rmse": 29.2324,
+          "r2": 0.1625
+        }
+      },
+      "subgroup_climate": {
+        "Boreal / Alpine": {
+          "count": 2281,
+          "mae": 15.7469,
+          "rmse": 23.0253,
+          "r2": 0.2137
+        },
+        "Mediterranean / Semi-arid": {
+          "count": 1394,
+          "mae": 16.2699,
+          "rmse": 28.2128,
+          "r2": 0.1126
+        },
+        "Temperate": {
+          "count": 8328,
+          "mae": 18.8362,
+          "rmse": 31.1875,
+          "r2": 0.1856
+        }
+      },
+      "feature_importance": {
+        "organic_matter": 0.31,
+        "ph": 0.1681,
+        "tmean_y": 0.1359,
+        "elevation": 0.0991,
+        "caco3": 0.0855,
+        "ptot_y": 0.0495,
+        "clay": 0.0362,
+        "silt": 0.0314,
+        "bulk_density": 0.0295,
+        "sand": 0.029,
+        "awc": 0.0219,
+        "coarse": 0.0038
+      },
+      "activated": false,
+      "withheld_reason": "Held-out spatial test R2 (0.1917) is below activation threshold (0.25); management-driven variability cannot be reliably predicted without lab test measurements."
+    }
+  }
+}

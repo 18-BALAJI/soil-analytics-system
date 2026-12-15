@@ -11,7 +11,10 @@ from backend.app.services.ml import (
     get_fertility_status,
     get_foliar_cnn_status,
     get_ml_status,
+    get_regression_status,
+    get_threshold_reference,
     predict_npk_deficiency,
+    predict_npk_regression,
     predict_soil_fertility,
     run_multimodal_fusion,
 )
@@ -28,7 +31,26 @@ def _get_db():
         db.close()
 
 
-class NutrientPredictionRequest(BaseModel):
+class OptionalCovariatesMixin(BaseModel):
+    awc: float | None = Field(default=None, ge=0, le=1)
+    clay: float | None = Field(default=None, ge=0, le=100)
+    silt: float | None = Field(default=None, ge=0, le=100)
+    sand: float | None = Field(default=None, ge=0, le=100)
+    coarse: float | None = Field(default=None, ge=0, le=100)
+    bulk_density: float | None = Field(default=None, ge=0.05, le=2.65)
+    caco3: float | None = Field(default=None, ge=0, le=1000)
+    elevation: float | None = Field(default=None, ge=-400, le=6000)
+    tmean_y: float | None = Field(default=None, ge=-30, le=45)
+    ptot_y: float | None = Field(default=None, ge=0, le=12000)
+
+
+class NpkRegressionRequest(OptionalCovariatesMixin):
+    ph: float = Field(ge=0, le=14)
+    organic_matter: float = Field(ge=0, le=100)
+    moisture: float | None = Field(default=None, ge=0, le=100)
+
+
+class NutrientPredictionRequest(OptionalCovariatesMixin):
     nitrogen: float = Field(ge=0, le=2000)
     phosphorus: float = Field(ge=0, le=2000)
     potassium: float = Field(ge=0, le=2000)
@@ -46,10 +68,21 @@ def ml_model_status():
     """Report availability, version, and metadata of trained ML & CNN models."""
     status_payload = get_ml_status()
     status_payload["soil_fertility_classifier"] = get_fertility_status()
+    status_payload["npk_regression"] = get_regression_status()
+    status_payload["threshold_reference"] = get_threshold_reference()
     status_payload["cnn_soil_classifier"] = get_cnn_status()
     status_payload["foliar_npk_classifier"] = get_foliar_cnn_status()
     status_payload["storage"] = get_storage_status()
     return status_payload
+
+
+@router.post("/npk/predict-concentration")
+def predict_npk_concentration_endpoint(payload: NpkRegressionRequest):
+    """Estimate individual N, P, K concentrations strictly from non-NPK soil & climate covariates (Path B + Path C)."""
+    try:
+        return predict_npk_regression(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/fertility/predict")

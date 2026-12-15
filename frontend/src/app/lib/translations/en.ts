@@ -47,9 +47,9 @@ export const EN_UI = {
     "Sign in to manage soil tests, images, and recommendations.",
   "Welcome back": "Welcome back",
   "Sign in to your SoilSense account": "Sign in to your SoilSense account",
-  "Sign in with your email or mobile number and password.":
-    "Sign in with your email or mobile number and password.",
-  "Email or mobile number": "Email or mobile number",
+  "Sign in with your email address and password.":
+    "Sign in with your email address and password.",
+  "Email address": "Email address",
   "Password": "Password",
   "Keep me signed in for 30 days": "Keep me signed in for 30 days",
   "Forgot password?": "Forgot password?",

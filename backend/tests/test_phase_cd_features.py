@@ -31,7 +31,12 @@ from backend.app.services.ml import (
 )
 from backend.app.services.ml.cnn_foliar_classifier import FOLIAR_MANIFEST_PATH, load_foliar_splits
 from backend.app.services.ml.cnn_soil_classifier import TEXTURE_SUPPLEMENT_MANIFEST_PATH, classify_psd_csv
-from backend.app.services.storage import get_storage_status, mirror_to_cloud_if_configured
+from backend.app.services.storage import (
+    delete_from_cloud_if_configured,
+    get_storage_status,
+    mirror_to_cloud_if_configured,
+    retrieve_from_cloud_if_configured,
+)
 
 
 def _headers(client: TestClient, authenticated: bool = False) -> dict[str, str]:
@@ -117,9 +122,29 @@ def test_multimodal_fusion_preserves_model_separation(tmp_path: Path):
         image_path=sample_img,
     )
     assert multimodal["fusion_mode"] == "multimodal_with_imagery"
+    assert multimodal["fusion_method"] == "deterministic_multimodal_orchestration"
+    assert multimodal["method_attribution"]["ml_npk_prediction"] == "unavailable_with_rule_based_fallback"
     assert multimodal["visual_analysis"] is not None
     assert multimodal["cnn_soil_classification"]["available"] is True
     assert any("organic matter is low" in note for note in multimodal["cross_modal_notes"])
+
+    leaf_img = tmp_path / "leaf.png"
+    Image.new("RGB", (240, 240), (90, 150, 65)).save(leaf_img, format="PNG")
+    foliar_fusion = run_multimodal_fusion(
+        {
+            "nitrogen": 140.0,
+            "phosphorus": 40.0,
+            "potassium": 95.0,
+            "ph": 6.6,
+            "organic_matter": 2.8,
+            "moisture": 24.0,
+        },
+        image_path=sample_img,
+        foliar_image_path=leaf_img,
+    )
+    assert foliar_fusion["foliar_npk_classification"] is not None
+    assert foliar_fusion["foliar_npk_classification"]["available"] is True
+    assert foliar_fusion["method_attribution"]["foliar_npk_classification"].startswith("trained_cnn_")
 
 
 def test_cloud_storage_adapter_local_default(tmp_path: Path):
@@ -132,6 +157,10 @@ def test_cloud_storage_adapter_local_default(tmp_path: Path):
     mirrored = mirror_to_cloud_if_configured(test_file, "test/artifact.txt")
     assert mirrored["mirrored"] is False
     assert mirrored["backend"] == "local"
+    assert retrieve_from_cloud_if_configured("test/artifact.txt", tmp_path / "missing.txt") is None
+    deleted = delete_from_cloud_if_configured("test/artifact.txt")
+    assert deleted["deleted"] is False
+    assert deleted["backend"] == "local"
 
 
 def test_ml_status_and_cnn_gradcam_api(monkeypatch):

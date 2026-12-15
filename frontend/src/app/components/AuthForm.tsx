@@ -10,10 +10,10 @@ import { useI18n } from "../lib/i18n";
 
 type Mode = "login" | "register" | "verify" | "forgot" | "reset";
 const titles: Record<Mode, { title: string; subtitle: string }> = {
-  login: { title: "Welcome back", subtitle: "Sign in with your email or mobile number and password." },
-  register: { title: "Create your account", subtitle: "Verify your email or mobile number once with a one-time code to activate your account." },
-  verify: { title: "Verify your account", subtitle: "Enter the six-digit code sent to your email or mobile number. Contact your administrator if no code arrives." },
-  forgot: { title: "Reset your password", subtitle: "Request a one-time code. If delivery is available, it will go to the registered email or phone." },
+  login: { title: "Welcome back", subtitle: "Sign in with your email address and password." },
+  register: { title: "Create your account", subtitle: "Verify your email address once with a one-time code to activate your account." },
+  verify: { title: "Verify your account", subtitle: "Enter the six-digit code sent to your email address. Contact your administrator if no code arrives." },
+  forgot: { title: "Reset your password", subtitle: "Request a one-time code. If delivery is available, it will go to your registered email address." },
   reset: { title: "Choose a new password", subtitle: "Verify the reset code and secure your account again." },
 };
 
@@ -103,13 +103,14 @@ export default function AuthForm({ mode }: { mode: Mode }) {
         if (values.get("terms") !== "on") throw new Error("Accept the terms to create an account.");
         await authApi.register({
           full_name: text("full_name"),
-          ...(id.includes("@") ? { email: id } : { phone_number: id }),
-          password: text("password"), terms_accepted: values.get("terms") === "on",
+          email: id,
+          password: text("password"),
+          terms_accepted: values.get("terms") === "on",
         });
         saveFlow(id, "register"); setSeconds(60); router.push("/verify-otp");
       } else if (mode === "verify") {
         const activeId = (identifier || text("identifier")).trim();
-        if (!activeId) throw new Error("Enter your email address or mobile number.");
+        if (!activeId) throw new Error("Enter your email address.");
         const data = await authApi.verifyOtp(activeId, text("code"), purpose);
         sessionStorage.removeItem("soil_otp_purpose");
         router.replace(resolveNextDestination(search.get("next")));
@@ -160,7 +161,7 @@ export default function AuthForm({ mode }: { mode: Mode }) {
       </div>
       <form className="space-y-4" onSubmit={submit}>
         {mode === "register" && <div><label className={labelClass} htmlFor="full_name">Full name</label><input className={inputClass} id="full_name" name="full_name" autoComplete="name" required minLength={2} maxLength={160} placeholder="Your name" /></div>}
-        {(mode === "login" || mode === "register" || mode === "forgot" || ((mode === "verify" || mode === "reset") && !hasStoredIdentifier)) && <div><label className={labelClass} htmlFor="identifier">{tx("Email or mobile number")}</label><input className={inputClass} id="identifier" name="identifier" type="text" autoComplete="username" value={mode === "verify" || mode === "reset" ? identifier : undefined} onChange={mode === "verify" || mode === "reset" ? (e) => setIdentifier(e.target.value) : undefined} required minLength={3} placeholder="you@example.com or +91 98765 43210" /></div>}
+        {(mode === "login" || mode === "register" || mode === "forgot" || ((mode === "verify" || mode === "reset") && !hasStoredIdentifier)) && <div><label className={labelClass} htmlFor="identifier">{tx("Email address")}</label><input className={inputClass} id="identifier" name="identifier" type="email" autoComplete="email" value={mode === "verify" || mode === "reset" ? identifier : undefined} onChange={mode === "verify" || mode === "reset" ? (e) => setIdentifier(e.target.value) : undefined} required minLength={3} placeholder="you@example.com" /></div>}
         {(mode === "login" || mode === "register" || mode === "reset") && <div><label className={labelClass} htmlFor="password">{mode === "reset" ? "New password" : tx("Password")}</label><div className="relative"><input className={`${inputClass} pr-12`} id="password" name="password" type={showPassword ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"} required minLength={mode === "login" ? 1 : 5} maxLength={128} placeholder={mode === "login" ? "Enter your password" : "At least 5 characters"} /><button type="button" onClick={() => setShowPassword((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700" aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></div>}
         {mode === "register" && <div><label className={labelClass} htmlFor="confirm_password">Confirm password</label><input className={inputClass} id="confirm_password" name="confirm_password" type="password" autoComplete="new-password" required minLength={5} maxLength={128} /></div>}
         {(mode === "verify" || mode === "reset") && <div><label className={labelClass} htmlFor="code">Six-digit verification code</label><input className={`${inputClass} text-center font-mono text-lg tracking-[.4em]`} id="code" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required placeholder="••••••" /></div>}
@@ -168,7 +169,17 @@ export default function AuthForm({ mode }: { mode: Mode }) {
         {mode === "register" && <label className="flex items-start gap-2.5 pt-1 text-xs leading-5 text-slate-600"><input className="mt-1 accent-emerald-800" type="checkbox" name="terms" required /><span>I accept the terms of use and privacy policy.</span></label>}
         {mode === "login" && <div className="-mt-1 flex justify-end"><Link className="text-xs font-semibold text-emerald-800 hover:text-emerald-950" href="/forgot-password">{tx("Forgot password?")}</Link></div>}
         {mode === "login" && <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" name="remember_me" className="accent-emerald-800" /> {tx("Keep me signed in for 30 days")}</label>}
-        {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs leading-5 text-rose-800">{error}</p>}
+        {error && (
+          <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs leading-5 text-rose-800">
+            <p>{error}</p>
+            {mode === "register" && error.toLowerCase().includes("already exists") && (
+              <p className="mt-1.5 flex items-center gap-3 font-semibold text-rose-900">
+                <Link className="underline hover:text-emerald-900" href="/login">Sign in instead</Link>
+                <Link className="underline hover:text-emerald-900" href="/forgot-password">Forgot password?</Link>
+              </p>
+            )}
+          </div>
+        )}
         {showEmailSetupHelp && <p className="-mt-2 text-xs leading-5 text-slate-600">To send real email, configure SMTP in the project <code>.env</code> file and restart the API. For local testing only, set <code>OTP_DELIVERY_PROVIDER=console</code>; the code will appear in the backend terminal instead of being emailed. Never use console delivery in production.</p>}
         {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs leading-5 text-emerald-900">{notice}</p>}
         <button disabled={busy} type="submit" className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-[#174b35] px-4 text-sm font-semibold text-white transition hover:bg-[#103c2a] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-800/20 disabled:cursor-wait disabled:opacity-60">

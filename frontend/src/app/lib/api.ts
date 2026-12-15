@@ -6,6 +6,7 @@ export interface SoilRecord {
   id: number;
   sample_code: string;
   farm_field?: string | null;
+  field_id?: number | null;
   nitrogen: number;
   phosphorus: number;
   potassium: number;
@@ -13,6 +14,21 @@ export interface SoilRecord {
   organic_matter: number;
   moisture: number;
   created_at: string;
+}
+
+export interface SoilField {
+  id: number;
+  field_code: string;
+  farm_name?: string | null;
+  field_name: string;
+  location?: string | null;
+  area_value?: number | null;
+  area_unit?: string | null;
+  current_crop?: string | null;
+  last_sampled_at?: string | null;
+  record_count: number;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface SoilImage {
@@ -101,6 +117,44 @@ export interface MlExplanationResponse {
   message: string;
 }
 
+export interface NpkThresholdInterpretation {
+  status: "Deficient" | "Sufficient" | "Excessive";
+  status_source: string;
+  unit: string;
+  thresholds: { deficient_below: number; sufficient_max: number };
+  threshold_basis: string;
+  boundary_uncertainty?: boolean;
+}
+
+export interface NpkNutrientRegressionResult {
+  available: boolean;
+  status?: string;
+  model_version?: string;
+  algorithm?: string;
+  diagnostic_method: string;
+  predicted_concentration?: number;
+  unit: string;
+  lab_method: string;
+  prediction_interval_80pct?: { lower: number; upper: number } | null;
+  uncertainty_level?: string;
+  threshold_interpretation?: NpkThresholdInterpretation;
+  explanation?: string;
+  reason?: string;
+  limitations?: string[];
+}
+
+export interface NpkRegressionResponse {
+  available: boolean;
+  status: string;
+  model_version?: string | null;
+  diagnostic_method: string;
+  dataset_source?: string | null;
+  ood_detected?: boolean;
+  ood_warnings?: string[];
+  missing_optional_features?: string[];
+  nutrients?: Record<"nitrogen" | "phosphorus" | "potassium", NpkNutrientRegressionResult> | null;
+}
+
 export interface MlModelStatus {
   available: boolean;
   status: string;
@@ -111,6 +165,17 @@ export interface MlModelStatus {
   reason?: string | null;
   trained_at?: string | null;
   dataset_source?: string | null;
+  npk_regression?: {
+    available: boolean;
+    status: string;
+    model_version?: string | null;
+    algorithm?: string;
+    targets?: string[];
+    active_nutrients?: Record<string, boolean>;
+    dataset_source?: string | null;
+    evaluation_metrics?: Record<string, Record<string, unknown>> | null;
+    rejected_targets?: Record<string, Record<string, unknown>> | null;
+  } | null;
   soil_fertility_classifier?: SoilFertilityStatus;
   cnn_soil_classifier?: CnnSoilStatus;
   foliar_npk_classifier?: CnnSoilStatus;
@@ -122,15 +187,42 @@ export interface MlNutrientPrediction {
   probabilities: Record<string, number> | null;
 }
 
+export interface RuleBasedNpkItem {
+  classification: "Deficient" | "Sufficient" | "Excessive";
+  measured_value: number;
+  unit: string;
+  thresholds: { deficient_below: number; sufficient_max: number };
+  basis: string;
+  note: string;
+}
+
+export interface RuleBasedNpkFallback {
+  method: string;
+  is_ml_prediction: false;
+  unit: string;
+  source_basis: string;
+  disclaimer: string;
+  ph_interaction_note?: string | null;
+  assessments: {
+    nitrogen_status: RuleBasedNpkItem;
+    phosphorus_status: RuleBasedNpkItem;
+    potassium_status: RuleBasedNpkItem;
+  };
+}
+
 export interface MlPredictionResponse {
   available: boolean;
   status: string;
   model_version: string | null;
+  diagnostic_method?: string;
+  regression_available?: boolean;
+  npk_regression?: NpkRegressionResponse | null;
   predictions: {
     nitrogen_status: MlNutrientPrediction;
     phosphorus_status: MlNutrientPrediction;
     potassium_status: MlNutrientPrediction;
   } | null;
+  rule_based_fallback?: RuleBasedNpkFallback | null;
   soil_fertility_prediction?: SoilFertilityPrediction | null;
   message: string;
 }
@@ -155,6 +247,10 @@ export interface CropRecommendation {
   recommendation_category: "Highly Recommended" | "Suitable with Amendments" | "Not Recommended";
   description: string;
   fertilizer_plan: string;
+  parameter_scores?: Record<string, number>;
+  limiting_factors?: string[];
+  match_explanation?: string;
+  regional_seasonal_note?: string;
 }
 
 export interface ParameterEvaluation {
@@ -185,6 +281,8 @@ export interface SoilAdvisory {
     recommended_urea_kg_ha: number;
     recommended_dap_kg_ha: number;
     recommended_mop_kg_ha: number;
+    dap_nitrogen_credit_kg_ha?: number;
+    cautions?: string[];
     application_schedule?: Array<{
       stage: string;
       urea_kg_ha: number;
@@ -383,7 +481,7 @@ export interface ManagedUser extends AuthUser {
 }
 
 export const authApi = {
-  register: (payload: { full_name: string; email?: string; phone_number?: string; password: string; terms_accepted: boolean }) =>
+  register: (payload: { full_name: string; email: string; password: string; terms_accepted: boolean }) =>
     request<{ message: string }>("/api/auth/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
   login: (identifier: string, password: string, remember_me: boolean) =>
     request<{ verification_required?: boolean; purpose?: "register" | "login"; user?: AuthUser; message: string }>("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier, password, remember_me }) }),
@@ -564,4 +662,27 @@ export const mlApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+};
+
+export const fieldsApi = {
+  list: (search?: string) =>
+    request<SoilField[]>(
+      search ? `/api/fields/?search=${encodeURIComponent(search)}` : "/api/fields/",
+    ),
+  create: (payload: {
+    field_code: string;
+    field_name: string;
+    farm_name?: string;
+    location?: string;
+    area_value?: number;
+    area_unit?: string;
+    current_crop?: string;
+  }) =>
+    request<SoilField>("/api/fields/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  remove: (fieldId: number) =>
+    request<void>(`/api/fields/${fieldId}`, { method: "DELETE" }),
 };

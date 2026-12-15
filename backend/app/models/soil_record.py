@@ -26,6 +26,11 @@ class SoilRecord(Base):
         String(255),
         nullable=True,
     )
+    field_id: Mapped[int | None] = mapped_column(
+        ForeignKey("soil_fields.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
 
     nitrogen: Mapped[float] = mapped_column(Float, nullable=False)
@@ -50,4 +55,7 @@ class SoilRecord(Base):
     soil_images: Mapped[list["SoilImage"]] = relationship(
         back_populates="soil_record",
         passive_deletes=True,
+    )
+    field_entity: Mapped["SoilField | None"] = relationship(
+        back_populates="soil_records",
     )

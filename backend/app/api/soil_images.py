@@ -20,9 +20,11 @@ from backend.app.services.ml import (
     predict_soil_cnn,
 )
 from backend.app.services.storage import (
+    delete_from_cloud_if_configured,
     mirror_to_cloud_if_configured,
     path_to_storage_key,
     resolve_storage_path,
+    retrieve_from_cloud_if_configured,
 )
 from backend.app.core.auth_dependencies import CurrentUser, get_current_user
 
@@ -56,6 +58,20 @@ def _visible_image(db: Session, image_id: int, user):
     if not image or (not _can_see_all(user) and image.owner_id != user.id and not owns_linked_record):
         raise HTTPException(status_code=404, detail="Soil image not found.")
     return image
+
+
+def _resolve_or_fetch_image_path(image: SoilImage) -> Path:
+    """Resolve original or processed soil image from local storage or cloud cache fallback."""
+    for key in (image.image_path, image.processed_image_path):
+        if not key:
+            continue
+        candidate = resolve_storage_path(key)
+        if candidate and candidate.is_file():
+            return candidate
+        fetched = retrieve_from_cloud_if_configured(key, candidate)
+        if fetched and fetched.is_file():
+            return fetched
+    raise HTTPException(status_code=404, detail="Image file not found on disk.")
 
 
 def _derived_artifact_paths(image: SoilImage) -> tuple[Path, Path, Path]:
@@ -204,12 +220,7 @@ def get_soil_image(image_id: int, user: CurrentUser, db: Session = Depends(get_d
 def get_soil_image_visual_analysis(image_id: int, user: CurrentUser, db: Session = Depends(get_db)):
     """Run computer vision color and texture analysis on a stored soil image."""
     image = _visible_image(db, image_id, user)
-
-    path = resolve_storage_path(image.image_path)
-    if not path or not path.is_file():
-        path = resolve_storage_path(image.processed_image_path)
-    if not path or not path.is_file():
-        raise HTTPException(status_code=404, detail="Image file not found on disk.")
+    path = _resolve_or_fetch_image_path(image)
 
     try:
         analysis = analyze_soil_visuals(path)
@@ -228,11 +239,7 @@ def get_soil_image_visual_analysis(image_id: int, user: CurrentUser, db: Session
 def get_soil_image_saliency_heatmap(image_id: int, user: CurrentUser, db: Session = Depends(get_db)):
     """Return an OpenCV texture/humus saliency heatmap PNG overlay (224x224)."""
     image = _visible_image(db, image_id, user)
-    path = resolve_storage_path(image.image_path)
-    if not path or not path.is_file():
-        path = resolve_storage_path(image.processed_image_path)
-    if not path or not path.is_file():
-        raise HTTPException(status_code=404, detail="Image file not found on disk.")
+    path = _resolve_or_fetch_image_path(image)
     try:
         png_bytes = generate_soil_saliency_heatmap(path)
     except Exception as exc:
@@ -248,11 +255,7 @@ def get_soil_image_saliency_heatmap(image_id: int, user: CurrentUser, db: Sessio
 def get_soil_image_cnn_prediction(image_id: int, user: CurrentUser, db: Session = Depends(get_db)):
     """Classify soil particle-size grading from a stored soil image using the trained PyTorch CNN."""
     image = _visible_image(db, image_id, user)
-    path = resolve_storage_path(image.image_path)
-    if not path or not path.is_file():
-        path = resolve_storage_path(image.processed_image_path)
-    if not path or not path.is_file():
-        raise HTTPException(status_code=404, detail="Image file not found on disk.")
+    path = _resolve_or_fetch_image_path(image)
     try:
         result = predict_soil_cnn(path)
     except Exception as exc:
@@ -269,11 +272,7 @@ def get_soil_image_cnn_prediction(image_id: int, user: CurrentUser, db: Session 
 def get_soil_image_gradcam(image_id: int, user: CurrentUser, db: Session = Depends(get_db)):
     """Return a genuine PyTorch Grad-CAM heatmap PNG overlay for the final CNN conv layer."""
     image = _visible_image(db, image_id, user)
-    path = resolve_storage_path(image.image_path)
-    if not path or not path.is_file():
-        path = resolve_storage_path(image.processed_image_path)
-    if not path or not path.is_file():
-        raise HTTPException(status_code=404, detail="Image file not found on disk.")
+    path = _resolve_or_fetch_image_path(image)
     try:
         result = generate_gradcam_overlay(path)
     except Exception as exc:
@@ -328,7 +327,11 @@ def get_soil_image_file(
     if path is None:
         raise HTTPException(status_code=404, detail="Stored image path is invalid.")
     if not path.is_file():
-        raise HTTPException(status_code=404, detail="Stored image file was not found.")
+        fetched = retrieve_from_cloud_if_configured(stored_path, path)
+        if fetched is not None and fetched.is_file():
+            path = fetched
+        else:
+            raise HTTPException(status_code=404, detail="Stored image file was not found.")
     return FileResponse(path)
 
 
@@ -347,6 +350,8 @@ def delete_soil_image(image_id: int, user: CurrentUser, db: Session = Depends(ge
         db.rollback()
         raise HTTPException(status_code=500, detail="Failed to delete image metadata.") from exc
 
+    for key in (image.image_path, image.processed_image_path):
+        delete_from_cloud_if_configured(key)
     for path in (original_path, processed_path, corrected_path, segmented_path, mask_path):
         if path and path.is_file():
             path.unlink(missing_ok=True)

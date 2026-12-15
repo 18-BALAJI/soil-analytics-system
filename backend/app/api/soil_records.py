@@ -7,7 +7,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import SessionLocal
-from backend.app.models import SoilImage, SoilRecord
+from backend.app.models import SoilField, SoilImage, SoilRecord
 from backend.app.schemas.soil_record import (
     SoilRecordCreate,
     SoilRecordUpdate,
@@ -278,7 +278,15 @@ def create_soil_record(
             detail="Sample code already exists",
         )
 
-    new_record = SoilRecord(**record.model_dump(), owner_id=user.id)
+    payload = record.model_dump()
+    if payload.get("field_id") is not None:
+        field_obj = db.get(SoilField, payload["field_id"])
+        if not field_obj or (not _can_see_all(user) and field_obj.owner_id != user.id):
+            raise HTTPException(status_code=404, detail="Linked field not found")
+        if not payload.get("farm_field"):
+            payload["farm_field"] = field_obj.field_name
+
+    new_record = SoilRecord(**payload, owner_id=user.id)
 
     db.add(new_record)
     try:
@@ -333,6 +341,12 @@ def update_soil_record(
     record = _get_visible_record(db, record_id, user)
 
     changes = updates.model_dump(exclude_unset=True)
+    if "field_id" in changes and changes["field_id"] is not None:
+        field_obj = db.get(SoilField, changes["field_id"])
+        if not field_obj or (not _can_see_all(user) and field_obj.owner_id != user.id):
+            raise HTTPException(status_code=404, detail="Linked field not found")
+        if not changes.get("farm_field") and not record.farm_field:
+            changes["farm_field"] = field_obj.field_name
     if "sample_code" in changes and changes["sample_code"] is not None:
         duplicate = (
             db.query(SoilRecord)

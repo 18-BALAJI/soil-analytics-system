@@ -103,11 +103,18 @@ def test_soil_degradation_trend_predictor():
     ]
     report = analyze_soil_degradation_trends(samples, farm_field="Plot A")
     assert report["sample_count"] == 3
+    assert report["model_type"] == "ols_chronological_heuristic"
+    assert report["time_axis_mode"] == "elapsed_sampling_days"
+    assert report["observation_span_days"] == 90.0
+    assert report["shi_trend"]["delta_shi"] < 0
+    assert report["trends"]["nitrogen"]["slope_per_30_days"] < 0
+    assert 0.0 <= report["trends"]["nitrogen"]["r2"] <= 1.0
     assert report["degradation_risk_index"] >= 60.0
     assert report["risk_level"] == "High Degradation Risk"
     assert report["trends"]["nitrogen"]["direction"] == "declining"
     assert report["trends"]["organic_matter"]["direction"] == "declining"
     assert len(report["recommendations"]) >= 2
+    assert len(report["limitations"]) >= 1
 
 
 def test_sarvam_speak_endpoint_and_regional_scripts():

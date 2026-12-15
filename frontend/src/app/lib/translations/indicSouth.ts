@@ -45,9 +45,9 @@ export const KN_UI: UiLocale = {
     "ಮಣ್ಣಿನ ಪರೀಕ್ಷೆಗಳು, ಚಿತ್ರಗಳು ಮತ್ತು ಶಿಫಾರಸುಗಳನ್ನು ನಿರ್ವಹಿಸಲು ಸೈನ್ ಇನ್ ಮಾಡಿ.",
   "Welcome back": "ಮತ್ತೆ ಸ್ವಾಗತ",
   "Sign in to your SoilSense account": "ನಿಮ್ಮ SoilSense ಖಾತೆಗೆ ಸೈನ್ ಇನ್ ಮಾಡಿ",
-  "Sign in with your email or mobile number and password.":
-    "ನಿಮ್ಮ ಇಮೇಲ್ ಅಥವಾ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ ಮತ್ತು ಪಾಸ್‌ವರ್ಡ್‌ನೊಂದಿಗೆ ಸೈನ್ ಇನ್ ಮಾಡಿ.",
-  "Email or mobile number": "ಇಮೇಲ್ ಅಥವಾ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ",
+  "Sign in with your email address and password.":
+    "ನಿಮ್ಮ ಇಮೇಲ್ ಮತ್ತು ಪಾಸ್‌ವರ್ಡ್‌ನೊಂದಿಗೆ ಸೈನ್ ಇನ್ ಮಾಡಿ.",
+  "Email address": "ಇಮೇಲ್ ವಿಳಾಸ",
   "Password": "ಪಾಸ್‌ವರ್ಡ್",
   "Keep me signed in for 30 days": "30 ದಿನಗಳವರೆಗೆ ಸೈನ್ ಇನ್ ಆಗಿರಿಸಿ",
   "Forgot password?": "ಪಾಸ್‌ವರ್ಡ್ ಮರೆತಿದ್ದೀರಾ?",
@@ -378,9 +378,9 @@ export const TE_UI: UiLocale = {
     "నేల పరీక్షలు, చిత్రాలు మరియు సిఫార్సులను నిర్వహించడానికి సైన్ ఇన్ చేయండి.",
   "Welcome back": "మళ్ళీ స్వాగతం",
   "Sign in to your SoilSense account": "మీ SoilSense ఖాతాలో సైన్ ఇన్ చేయండి",
-  "Sign in with your email or mobile number and password.":
-    "మీ ఇమెయిల్ లేదా మొబైల్ నంబర్ మరియు పాస్‌వర్డ్‌తో సైన్ ఇన్ చేయండి.",
-  "Email or mobile number": "ఇమెయిల్ లేదా మొబైల్ నంబర్",
+  "Sign in with your email address and password.":
+    "మీ ఇమెయిల్ మరియు పాస్‌వర్డ్‌తో సైన్ ఇన్ చేయండి.",
+  "Email address": "ఇమెయిల్ చిరునామా",
   "Password": "పాస్‌వర్డ్",
   "Keep me signed in for 30 days": "30 రోజుల పాటు సైన్ ఇన్‌లో ఉంచండి",
   "Forgot password?": "పాస్‌వర్డ్ మర్చిపోయారా?",
@@ -711,9 +711,9 @@ export const TA_UI: UiLocale = {
     "மண் பரிசோதனைகள், படங்கள் மற்றும் பரிந்துரைகளை நிர்வகிக்க உள்நுழையவும்.",
   "Welcome back": "மீண்டும் வருக",
   "Sign in to your SoilSense account": "உங்கள் SoilSense கணக்கில் உள்நுழையவும்",
-  "Sign in with your email or mobile number and password.":
-    "உங்கள் மின்னஞ்சல் அல்லது மொபைல் எண் மற்றும் கடவுச்சொல்லுடன் உள்நுழையவும்.",
-  "Email or mobile number": "மின்னஞ்சல் அல்லது மொபைல் எண்",
+  "Sign in with your email address and password.":
+    "உங்கள் மின்னஞ்சல் மற்றும் கடவுச்சொல்லுடன் உள்நுழையவும்.",
+  "Email address": "மின்னஞ்சல் முகவரி",
   "Password": "கடவுச்சொல்",
   "Keep me signed in for 30 days": "30 நாட்களுக்கு உள்நுழைந்திருக்கவும்",
   "Forgot password?": "கடவுச்சொல் மறந்துவிட்டதா?",
@@ -1044,9 +1044,9 @@ export const ML_UI: UiLocale = {
     "മണ്ണ് പരിശോധനകളും ചിത്രങ്ങളും നിർദ്ദേശങ്ങളും നിയന്ത്രിക്കാൻ സൈൻ ഇൻ ചെയ്യുക.",
   "Welcome back": "വീണ്ടും സ്വാഗതം",
   "Sign in to your SoilSense account": "നിങ്ങളുടെ SoilSense അക്കൗണ്ടിലേക്ക് സൈൻ ഇൻ ചെയ്യുക",
-  "Sign in with your email or mobile number and password.":
-    "ഇമെയിൽ അല്ലെങ്കിൽ മൊബൈൽ നമ്പറും പാസ്‌വേഡും ഉപയോഗിച്ച് സൈൻ ഇൻ ചെയ്യുക.",
-  "Email or mobile number": "ഇമെയിൽ അല്ലെങ്കിൽ മൊബൈൽ നമ്പർ",
+  "Sign in with your email address and password.":
+    "നിങ്ങളുടെ ഇമെയിലും പാസ്‌വേഡും ഉപയോഗിച്ച് സൈನ್ ഇൻ ചെയ്യുക.",
+  "Email address": "ഇമെയിൽ വിലാസം",
   "Password": "പാസ്‌വേഡ്",
   "Keep me signed in for 30 days": "30 ദിവസത്തേക്ക് സൈൻ ഇൻ ആയി തുടരുക",
   "Forgot password?": "പാസ്‌വേഡ് മറന്നോ?",

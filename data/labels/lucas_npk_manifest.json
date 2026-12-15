@@ -1,0 +1,73 @@
+{
+  "status": "curated",
+  "curated_at": "2026-12-13T11:10:39.682606+00:00",
+  "source": "Processed LUCAS Topsoil Survey Dataset (Zenodo 22845926; European Commission JRC)",
+  "doi": "10.5281/zenodo.22845926",
+  "license": "CC-BY-4.0",
+  "raw_csv_hashes": {
+    "md5": "9e9661be9a5a4100e0455ad104c855d3",
+    "sha256": "a2eebf5ab1216fc989cc65a94fae373fc98188495a77313c093b9916361a7250"
+  },
+  "raw_rows": 60631,
+  "duplicates_removed": 0,
+  "removed_invalid_core": 5,
+  "curated_rows": 60626,
+  "unique_spatial_points": 27299,
+  "spatial_point_overlap_count": 0,
+  "years": {
+    "2009": 19788,
+    "2015": 21858,
+    "2018": 18980
+  },
+  "split_counts": {
+    "train": 48548,
+    "test": 12078
+  },
+  "feature_columns": [
+    "ph",
+    "organic_matter",
+    "awc",
+    "clay",
+    "silt",
+    "sand",
+    "coarse",
+    "bulk_density",
+    "caco3",
+    "elevation",
+    "tmean_y",
+    "ptot_y"
+  ],
+  "targets": {
+    "nitrogen_g_kg": {
+      "total": 60605,
+      "train": 48529,
+      "test": 12076,
+      "unit": "g/kg",
+      "method": "ISO 11261 Total Nitrogen",
+      "median": 1.9,
+      "p10": 0.9,
+      "p90": 5.9
+    },
+    "phosphorus_mg_kg": {
+      "total": 60207,
+      "train": 48204,
+      "test": 12003,
+      "unit": "mg/kg",
+      "method": "ISO 11263 Olsen P",
+      "median": 22.3,
+      "p10": 0.0,
+      "p90": 66.8
+    },
+    "potassium_mg_kg": {
+      "total": 60614,
+      "train": 48536,
+      "test": 12078,
+      "unit": "mg/kg",
+      "method": "Extractable K",
+      "median": 144.4,
+      "p10": 43.1,
+      "p90": 405.17
+    }
+  },
+  "curated_csv_path": "data/external/lucas_soil/lucas_npk_curated.csv"
+}

@@ -15,8 +15,7 @@ class SendOtpInput(IdentifierInput):
 
 class RegisterInput(BaseModel):
     full_name: str = Field(min_length=2, max_length=160)
-    email: str | None = Field(default=None, max_length=320)
-    phone_number: str | None = Field(default=None, max_length=20)
+    email: str = Field(min_length=3, max_length=320)
     password: str = Field(min_length=5, max_length=128)
     terms_accepted: bool
 
@@ -30,14 +29,11 @@ class RegisterInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_registration(self):
-        if bool(self.email) == bool(self.phone_number):
-            raise ValueError("Provide exactly one email address or mobile number.")
         if not self.terms_accepted:
             raise ValueError("You must accept the terms and conditions.")
-        if self.email:
-            self.email = self.email.strip().casefold()
-            if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", self.email):
-                raise ValueError("Enter a valid email address.")
+        self.email = self.email.strip().casefold()
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", self.email):
+            raise ValueError("Enter a valid email address.")
         if not password_meets_minimum(self.password):
             raise ValueError("Password must be at least 5 characters.")
         return self

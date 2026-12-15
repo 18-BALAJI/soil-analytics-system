@@ -34,12 +34,7 @@ def require_delivery_configured(identifier_type: str) -> None:
         if not ready:
             raise HTTPException(503, "Email OTP is not configured. Set SMTP_HOST, EMAIL_FROM, and matching SMTP credentials in .env.")
         return
-    if identifier_type == "phone":
-        ready = settings.SMS_PROVIDER.lower() == "2factor" and bool(settings.SMS_API_KEY)
-        if not ready:
-            raise HTTPException(503, "SMS OTP is not configured. Set SMS_PROVIDER=2factor and SMS_API_KEY in .env.")
-        return
-    raise HTTPException(503, "No OTP delivery provider is configured for this identifier.")
+    raise HTTPException(400, "Only email authentication is supported.")
 
 
 def deliver_otp(identifier: str, identifier_type: str, code: str, purpose: str) -> None:
@@ -53,10 +48,7 @@ def deliver_otp(identifier: str, identifier_type: str, code: str, purpose: str) 
     if identifier_type == "email" and settings.EMAIL_OTP_PROVIDER.lower() == "smtp":
         _send_email(identifier, code, purpose)
         return
-    if identifier_type == "phone" and settings.SMS_PROVIDER.lower() == "2factor":
-        _send_sms_2factor(identifier, code)
-        return
-    raise RuntimeError("No matching OTP delivery provider is configured for this identifier.")
+    raise RuntimeError("Only email OTP delivery is supported.")
 
 
 def _resolve_smtp_ips(host: str, port: int) -> list[tuple[int, str]]:

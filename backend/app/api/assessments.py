@@ -27,7 +27,7 @@ from backend.app.api.soil_images import (
 )
 from backend.app.core.config import settings
 from backend.app.core.database import SessionLocal
-from backend.app.models import SoilImage, SoilRecord
+from backend.app.models import SoilField, SoilImage, SoilRecord
 from backend.app.schemas.soil_record import SoilRecordCreate, SoilRecordResponse
 from backend.app.services.image_processing import (
     analyze_soil_visuals,
@@ -65,6 +65,7 @@ async def create_full_soil_assessment(
     user: CurrentUser,
     sample_code: str = Form(...),
     farm_field: str | None = Form(default=None),
+    field_id: int | None = Form(default=None),
     nitrogen: float = Form(...),
     phosphorus: float = Form(...),
     potassium: float = Form(...),
@@ -75,10 +76,21 @@ async def create_full_soil_assessment(
     db: Session = Depends(get_db),
 ):
     """Create a soil record, optionally process an attached soil image, and return separated rule-based & ML results."""
+    resolved_farm_field = farm_field.strip() if farm_field and farm_field.strip() else None
+    linked_field = None
+    if field_id is not None:
+        linked_field = db.get(SoilField, field_id)
+        roles = {role.name for role in user.roles}
+        if not linked_field or (not roles.intersection({"ADMIN", "AGRONOMIST"}) and linked_field.owner_id != user.id):
+            raise HTTPException(status_code=404, detail="Linked field not found")
+        if not resolved_farm_field:
+            resolved_farm_field = linked_field.field_name
+
     try:
         validated_record = SoilRecordCreate(
             sample_code=sample_code,
-            farm_field=farm_field.strip() if farm_field and farm_field.strip() else None,
+            farm_field=resolved_farm_field,
+            field_id=field_id,
             nitrogen=nitrogen,
             phosphorus=phosphorus,
             potassium=potassium,
@@ -199,10 +211,14 @@ async def create_full_soil_assessment(
         "visual_analysis": visual_analysis if visual_analysis is not None else fusion["visual_analysis"],
         "rule_based_advisory": fusion["rule_based_advisory"],
         "ml_npk_prediction": fusion["ml_npk_prediction"],
+        "npk_regression": fusion.get("npk_regression"),
         "ml_soil_fertility": fusion["ml_soil_fertility"],
         "cnn_soil_classification": fusion["cnn_soil_classification"],
+        "foliar_npk_classification": fusion["foliar_npk_classification"],
         "cross_modal_notes": fusion["cross_modal_notes"],
         "fusion_mode": fusion["fusion_mode"],
+        "fusion_method": fusion["fusion_method"],
+        "method_attribution": fusion["method_attribution"],
     }
 
 
@@ -347,8 +363,12 @@ def get_full_soil_assessment(record_id: int, user: CurrentUser, db: Session = De
         "visual_analysis": fusion["visual_analysis"],
         "rule_based_advisory": fusion["rule_based_advisory"],
         "ml_npk_prediction": fusion["ml_npk_prediction"],
+        "npk_regression": fusion.get("npk_regression"),
         "ml_soil_fertility": fusion["ml_soil_fertility"],
         "cnn_soil_classification": fusion["cnn_soil_classification"],
+        "foliar_npk_classification": fusion["foliar_npk_classification"],
         "cross_modal_notes": fusion["cross_modal_notes"],
         "fusion_mode": fusion["fusion_mode"],
+        "fusion_method": fusion["fusion_method"],
+        "method_attribution": fusion["method_attribution"],
     }

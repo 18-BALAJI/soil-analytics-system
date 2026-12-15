@@ -45,9 +45,9 @@ export const HI_UI: UiLocale = {
     "मृदा परीक्षण, छवियाँ और अनुशंसाएँ प्रबंधित करने के लिए साइन इन करें।",
   "Welcome back": "वापसी पर स्वागत है",
   "Sign in to your SoilSense account": "अपने SoilSense खाते में साइन इन करें",
-  "Sign in with your email or mobile number and password.":
-    "अपने ईमेल या मोबाइल नंबर और पासवर्ड से साइन इन करें।",
-  "Email or mobile number": "ईमेल या मोबाइल नंबर",
+  "Sign in with your email address and password.":
+    "अपने ईमेल और पासवर्ड से साइन इन करें।",
+  "Email address": "ईमेल पता",
   "Password": "पासवर्ड",
   "Keep me signed in for 30 days": "मुझे 30 दिनों तक साइन इन रखें",
   "Forgot password?": "पासवर्ड भूल गए?",
@@ -378,9 +378,9 @@ export const MR_UI: UiLocale = {
     "मृदा चाचण्या, प्रतिमा आणि शिफारसी व्यवस्थापित करण्यासाठी साइन इन करा.",
   "Welcome back": "पुन्हा स्वागत आहे",
   "Sign in to your SoilSense account": "तुमच्या SoilSense खात्यात साइन इन करा",
-  "Sign in with your email or mobile number and password.":
-    "तुमचा ईमेल किंवा मोबाईल नंबर आणि पासवर्ड वापरून साइन इन करा.",
-  "Email or mobile number": "ईमेल किंवा मोबाईल नंबर",
+  "Sign in with your email address and password.":
+    "तुमचा ईमेल आणि पासवर्ड वापरून साइन इन करा.",
+  "Email address": "ईमेल पत्ता",
   "Password": "पासवर्ड",
   "Keep me signed in for 30 days": "मला ३० दिवस साइन इन ठेवा",
   "Forgot password?": "पासवर्ड विसरलात?",
@@ -711,9 +711,9 @@ export const GU_UI: UiLocale = {
     "માટી પરીક્ષણો, છબીઓ અને ભલામણોનું સંચાલન કરવા સાઇન ઇન કરો.",
   "Welcome back": "પાછા સ્વાગત છે",
   "Sign in to your SoilSense account": "તમારા SoilSense ખાતામાં સાઇન ઇન કરો",
-  "Sign in with your email or mobile number and password.":
-    "તમારા ઈમેલ અથવા મોબાઈલ નંબર અને પાસવર્ડથી સાઇન ઇન કરો.",
-  "Email or mobile number": "ઈમેલ અથવા મોબાઈલ નંબર",
+  "Sign in with your email address and password.":
+    "તમારા ઈમેલ અને પાસવર્ડથી સાઇન ઇન કરો.",
+  "Email address": "ઈમેલ સરનામું",
   "Password": "પાસવર્ડ",
   "Keep me signed in for 30 days": "મને ૩૦ દિવસ સુધી સાઇન ઇન રાખો",
   "Forgot password?": "પાસવર્ડ ભૂલી ગયા?",
@@ -1044,9 +1044,9 @@ export const PA_UI: UiLocale = {
     "ਮਿੱਟੀ ਟੈਸਟ, ਤਸਵੀਰਾਂ ਅਤੇ ਸਿਫਾਰਸ਼ਾਂ ਦਾ ਪ੍ਰਬੰਧਨ ਕਰਨ ਲਈ ਸਾਈਨ ਇਨ ਕਰੋ।",
   "Welcome back": "ਵਾਪਸੀ 'ਤੇ ਸਵਾਗਤ ਹੈ",
   "Sign in to your SoilSense account": "ਆਪਣੇ SoilSense ਖਾਤੇ ਵਿੱਚ ਸਾਈਨ ਇਨ ਕਰੋ",
-  "Sign in with your email or mobile number and password.":
-    "ਆਪਣੇ ਈਮੇਲ ਜਾਂ ਮੋਬਾਈਲ ਨੰਬਰ ਅਤੇ ਪਾਸਵਰਡ ਨਾਲ ਸਾਈਨ ਇਨ ਕਰੋ।",
-  "Email or mobile number": "ਈਮੇਲ ਜਾਂ ਮੋਬਾਈਲ ਨੰਬਰ",
+  "Sign in with your email address and password.":
+    "ਆਪਣੇ ਈਮੇਲ ਅਤੇ ਪਾਸਵਰਡ ਨਾਲ ਸਾਈਨ ਇਨ ਕਰੋ।",
+  "Email address": "ਈਮੇਲ ਪਤਾ",
   "Password": "ਪਾਸਵਰਡ",
   "Keep me signed in for 30 days": "ਮੈਨੂੰ 30 ਦਿਨਾਂ ਲਈ ਸਾਈਨ ਇਨ ਰੱਖੋ",
   "Forgot password?": "ਪਾਸਵਰਡ ਭੁੱਲ ਗਏ?",
@@ -1377,9 +1377,9 @@ export const UR_UI: UiLocale = {
     "مٹی کے ٹیسٹ، تصاویر اور سفارشات منظم کرنے کے لیے سائن ان کریں۔",
   "Welcome back": "خوش آمدید",
   "Sign in to your SoilSense account": "اپنے SoilSense اکاؤنٹ میں سائن ان کریں",
-  "Sign in with your email or mobile number and password.":
-    "اپنے ای میل یا موبائل نمبر اور پاس ورڈ کے ساتھ سائن ان کریں۔",
-  "Email or mobile number": "ای میل یا موبائل نمبر",
+  "Sign in with your email address and password.":
+    "اپنے ای میل اور پاس ورڈ کے ساتھ سائن ان کریں۔",
+  "Email address": "ای میل پتہ",
   "Password": "پاس ورڈ",
   "Keep me signed in for 30 days": "مجھے 30 دنوں تک سائن ان رکھیں",
   "Forgot password?": "پاس ورڈ بھول گئے؟",

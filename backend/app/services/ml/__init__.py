@@ -32,6 +32,13 @@ from backend.app.services.ml.npk_classifier import (
     predict_npk_deficiency,
     train_npk_models,
 )
+from backend.app.services.ml.npk_regressor import (
+    REGRESSION_FEATURES,
+    get_regression_status,
+    get_threshold_reference,
+    interpret_npk_concentration,
+    predict_npk_regression,
+)
 from backend.app.services.ml.soil_fertility_classifier import (
     FERTILITY_ARTIFACTS_DIR,
     FERTILITY_CLASSES,
@@ -58,6 +65,11 @@ __all__ = [
     "NOT_TRAINED_STATUS",
     "PSD_CLASSES",
     "TARGET_COLUMNS",
+    "REGRESSION_FEATURES",
+    "get_regression_status",
+    "get_threshold_reference",
+    "interpret_npk_concentration",
+    "predict_npk_regression",
     "get_ml_status",
     "get_fertility_status",
     "get_cnn_status",

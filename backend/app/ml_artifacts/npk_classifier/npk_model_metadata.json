@@ -1,0 +1,31 @@
+{
+  "available": true,
+  "status": "TRAINED_REGRESSION",
+  "model_version": "1.0.0",
+  "method": "ml_regression_plus_agronomic_threshold",
+  "primary_algorithm": "GroupKFold-selected Tree Ensemble + Quantile Intervals",
+  "dataset_source": "Processed LUCAS Topsoil Survey (Zenodo 22845926; European Commission JRC)",
+  "dataset_license": "CC-BY-4.0",
+  "trained_at": "2026-12-13T11:12:27.198894+00:00",
+  "feature_columns": [
+    "ph",
+    "organic_matter",
+    "awc",
+    "clay",
+    "silt",
+    "sand",
+    "coarse",
+    "bulk_density",
+    "caco3",
+    "elevation",
+    "tmean_y",
+    "ptot_y"
+  ],
+  "active_models": {
+    "nitrogen": "nitrogen_model.joblib",
+    "potassium": "potassium_model.joblib"
+  },
+  "withheld_targets": [
+    "phosphorus"
+  ]
+}

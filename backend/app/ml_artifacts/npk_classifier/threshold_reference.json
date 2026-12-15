@@ -1,0 +1,47 @@
+{
+  "nitrogen": {
+    "unit": "g/kg",
+    "lab_method": "ISO 11261 modified Kjeldahl Total Nitrogen",
+    "thresholds": {
+      "deficient_below": 1.0,
+      "sufficient_max": 2.5
+    },
+    "classes": [
+      "Deficient",
+      "Sufficient",
+      "Excessive"
+    ],
+    "source_basis": "JRC LUCAS Topsoil Survey Total N baseline (T\u00f3th et al. 2013, EUR 26102 EN)",
+    "applicability_note": "Predicts Total Soil Nitrogen (g/kg, organic + mineral reserve), which differs from alkaline KMnO4 mineralizable available N (mg/kg) used on Indian Soil Health Cards."
+  },
+  "phosphorus": {
+    "unit": "mg/kg",
+    "lab_method": "ISO 11263 Olsen sodium bicarbonate extractable P",
+    "thresholds": {
+      "deficient_below": 10.0,
+      "sufficient_max": 30.0
+    },
+    "classes": [
+      "Deficient",
+      "Sufficient",
+      "Excessive"
+    ],
+    "source_basis": "T\u00f3th et al. (2014) European cropland Olsen P evaluation & AHDB RB209 P Index",
+    "applicability_note": "Predicts Olsen bicarbonate-extractable P (mg/kg). Not directly interchangeable with Bray-1 or Mehlich-3 P."
+  },
+  "potassium": {
+    "unit": "mg/kg",
+    "lab_method": "Extractable Potassium (ammonium acetate / LUCAS protocol)",
+    "thresholds": {
+      "deficient_below": 100.0,
+      "sufficient_max": 250.0
+    },
+    "classes": [
+      "Deficient",
+      "Sufficient",
+      "Excessive"
+    ],
+    "source_basis": "T\u00f3th et al. (2014) LUCAS extractable K evaluation & AHDB RB209 / FAO benchmarks",
+    "applicability_note": "Predicts exchangeable K (mg/kg); optimal critical threshold varies with clay CEC."
+  }
+}

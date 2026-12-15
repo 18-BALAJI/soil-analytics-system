@@ -29,10 +29,16 @@ def test_password_and_otp_hashing():
     assert hash_otp("012345") != "012345"
     assert password_meets_minimum("abc12")
     assert not password_meets_minimum("abc1")
-    assert _identify("+919876543210") == ("+919876543210", "phone")
+    assert _identify("User@Example.COM") == ("user@example.com", "email")
+    with pytest.raises(HTTPException):
+        _identify("+919876543210")
     with pytest.raises(HTTPException):
         _identify("+91987654321")
     assert Settings(DATABASE_URL="postgresql://localhost/test", DEBUG="release").DEBUG is False
+
+    client = TestClient(app)
+    assert client.post("/api/auth/login", json={"identifier": "+919876543210", "password": "secret"}).status_code == 422
+    assert client.post("/api/auth/register", json={"full_name": "Mobile Blocked", "email": "+919876543210", "password": "secret1", "terms_accepted": True}).status_code == 422
 
 
 def test_registration_and_reset_accept_five_character_passwords():
@@ -365,7 +371,15 @@ def test_reregister_updates_unverified_password_and_reset_clears_lockout(monkeyp
         assert verify.json()["user"]["full_name"] == "New Name"
         client.post("/api/auth/logout", headers=_headers(client, True)).raise_for_status()
 
-        # 3. Direct sign-in works with the NEW password, not the old one
+        # 3. Attempting to register an already-verified email returns 409 Conflict instead of silent 202
+        rereg_active = client.post("/api/auth/register", headers=_headers(client), json={
+            "full_name": "Duplicate Attempt", "email": email,
+            "password": "Another-Password-9!", "terms_accepted": True,
+        })
+        assert rereg_active.status_code == 409
+        assert "already exists" in rereg_active.json()["detail"].lower()
+
+        # 4. Direct sign-in works with the NEW password, not the old one
         assert client.post("/api/auth/login", headers=_headers(client), json={
             "identifier": email, "password": "Old-Password-1!", "remember_me": False,
         }).status_code == 401

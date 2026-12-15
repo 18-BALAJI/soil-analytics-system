@@ -45,9 +45,9 @@ export const ES_UI: UiLocale = {
     "Inicia sesión para gestionar pruebas de suelo, imágenes y recomendaciones.",
   "Welcome back": "Bienvenido de nuevo",
   "Sign in to your SoilSense account": "Inicia sesión en tu cuenta SoilSense",
-  "Sign in with your email or mobile number and password.":
-    "Inicia sesión con tu correo electrónico o número móvil y contraseña.",
-  "Email or mobile number": "Correo o número móvil",
+  "Sign in with your email address and password.":
+    "Inicia sesión con tu correo electrónico y contraseña.",
+  "Email address": "Correo electrónico",
   "Password": "Contraseña",
   "Keep me signed in for 30 days": "Mantener sesión iniciada por 30 días",
   "Forgot password?": "¿Olvidaste tu contraseña?",
@@ -378,9 +378,9 @@ export const FR_UI: UiLocale = {
     "Connectez-vous pour gérer vos analyses, images et recommandations.",
   "Welcome back": "Bon retour",
   "Sign in to your SoilSense account": "Connectez-vous à votre compte SoilSense",
-  "Sign in with your email or mobile number and password.":
-    "Connectez-vous avec votre e-mail ou numéro mobile et mot de passe.",
-  "Email or mobile number": "E-mail ou numéro mobile",
+  "Sign in with your email address and password.":
+    "Connectez-vous avec votre e-mail et mot de passe.",
+  "Email address": "Adresse e-mail",
   "Password": "Mot de passe",
   "Keep me signed in for 30 days": "Rester connecté 30 jours",
   "Forgot password?": "Mot de passe oublié ?",
@@ -711,9 +711,9 @@ export const AR_UI: UiLocale = {
     "سجّل الدخول لإدارة اختبارات التربة والصور والتوصيات.",
   "Welcome back": "مرحبًا بعودتك",
   "Sign in to your SoilSense account": "سجّل الدخول إلى حساب SoilSense",
-  "Sign in with your email or mobile number and password.":
-    "سجّل الدخول بالبريد الإلكتروني أو رقم الجوال وكلمة المرور.",
-  "Email or mobile number": "البريد الإلكتروني أو رقم الجوال",
+  "Sign in with your email address and password.":
+    "سجّل الدخول بالبريد الإلكتروني وكلمة المرور.",
+  "Email address": "البريد الإلكتروني",
   "Password": "كلمة المرور",
   "Keep me signed in for 30 days": "أبقني مسجلًا لمدة 30 يومًا",
   "Forgot password?": "نسيت كلمة المرور؟",

@@ -37,9 +37,11 @@ npm run start
 
 ## 2. Containerized Deployment (Docker Compose)
 Files included in repository root:
-- `Dockerfile.backend`: `python:3.13-slim` + OpenCV system libraries + `requirements.txt` + `uvicorn backend.app.main:app --host 0.0.0.0 --port 8010`
+- `Dockerfile.backend`: `python:3.13-slim` + OpenCV system libraries + `requirements.txt` + `HEALTHCHECK` against `/health` + `uvicorn backend.app.main:app --host 0.0.0.0 --port 8010`
 - `Dockerfile.frontend`: Multi-stage `node:22-alpine` builder & runner serving production Next.js PWA on port `3000`
 - `docker-compose.yml`: Orchestrates `postgres` (`postgres:16-alpine` with healthcheck), `backend` (mounting `./data:/app/data`), and `frontend` (`BACKEND_URL=http://backend:8010`)
+
+> **Environment Note:** Docker CLI was not installed in the Windows verification host during local testing; `docker compose` build/runtime requires executing on a host with Docker Engine & Compose available.
 
 Launch full stack:
 ```bash
@@ -49,14 +51,21 @@ docker compose exec backend alembic upgrade head
 
 ## 3. Continuous Integration (`.github/workflows/ci.yml`)
 Automated GitHub Actions workflow runs on push/PR to `main`/`master`:
-- **backend**: Provisions a `postgres:16-alpine` service, installs Python `3.13` dependencies (`requirements.txt` + CPU `torch`/`torchvision`), runs `alembic upgrade head`, and executes the full `pytest backend/tests tests/integration -v` suite (`51 passed`).
-- **frontend**: Installs `frontend/package-lock.json` via `npm ci`, runs `npx tsc --noEmit`, `npm run lint`, and `npm run build`.
+- **backend**: Provisions a `postgres:16-alpine` service, installs Python `3.13` dependencies (`requirements.txt` + CPU `torch`/`torchvision`), runs `alembic upgrade head` (current head `b4e8c2d91f30`), and executes the full `pytest backend/tests tests/integration -v` suite (`53 passed`).
+- **frontend**: Installs `frontend/package-lock.json` via `npm ci`, runs `npx tsc --noEmit`, `npm run lint`, and `npm run build` (`16/16` routes).
 
 ## 4. Load & Latency Benchmarking
 Run `scripts/load_test.py` while the FastAPI backend is listening:
 ```powershell
-.\.venv\Scripts\python.exe scripts/load_test.py --base-url http://127.0.0.1:8010 --requests 120 --concurrency 15
+.\.venv\Scripts\python.exe scripts/load_test.py --base-url http://127.0.0.1:8019 --requests 60 --concurrency 10
 ```
-**Observed local benchmark (`120` concurrent requests, `15` concurrency across `/api/health`, `/api/ml/status`, `/api/advisory/crops`)**:
-- **Throughput**: `52.14 req/s` (`2.302s` total elapsed, `0` HTTP/connection errors)
-- **Latency (`ms`)**: `min 23.92` · `median 65.19` · `p95 1158.68` · `max 1359.65`
+**Observed local benchmark (`60` concurrent requests, `10` concurrency across `/api/health`, `/api/ml/status`, `/api/advisory/crops` on live PostgreSQL):**
+- **Throughput**: `49.09 req/s` (`1.222s` total elapsed, `0` HTTP/connection errors)
+- **Latency (`ms`)**: `min 9.92` · `median 42.16` · `p95 555.84` · `max 571.10`
+
+**Observed single-request latencies (`httpx` against live Uvicorn + PostgreSQL):**
+- `GET /api/health`: `212.27 ms` (`200`)
+- `GET /api/ml/status`: `4.91 ms` (`200`)
+- `POST /api/ml/fertility/predict`: `88.50 ms` (`200`)
+- `POST /api/ml/explain`: `142.47 ms` (`200`)
+- `POST /api/advisory/recommend`: `4.25 ms` (`200`)

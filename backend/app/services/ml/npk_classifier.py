@@ -373,6 +373,9 @@ def get_ml_status(artifacts_dir: Path = ARTIFACTS_DIR) -> dict[str, Any]:
         meta = {}
 
     if not model_path.is_file():
+        from backend.app.services.ml.npk_regressor import get_regression_status
+
+        reg_status = get_regression_status(artifacts_dir=artifacts_dir)
         return {
             "available": False,
             "status": meta.get("status", NOT_TRAINED_STATUS),
@@ -380,6 +383,7 @@ def get_ml_status(artifacts_dir: Path = ARTIFACTS_DIR) -> dict[str, Any]:
             "algorithm": "GradientBoostingClassifier",
             "targets": TARGET_COLUMNS,
             "classes": NPK_CLASSES,
+            "npk_regression": reg_status,
             "reason": meta.get(
                 "reason",
                 "No trained NPK model artifact is available. Validated laboratory NPK labels are required before training.",
@@ -400,6 +404,86 @@ def get_ml_status(artifacts_dir: Path = ARTIFACTS_DIR) -> dict[str, Any]:
     }
 
 
+def rule_based_npk_fallback(features: dict[str, float]) -> dict[str, Any]:
+    """Agronomic heuristic fallback for individual N, P, K nutrient status.
+
+    Explicitly separates threshold heuristics from ML predictions when trained
+    multi-target gradient-boosted models are unavailable.
+    Thresholds align with engine.py soil-test ranges (mg/kg / ppm):
+    - Nitrogen (N): <110 Deficient, 110-220 Sufficient, >220 Excessive
+    - Phosphorus (P): <20 Deficient, 20-120 Sufficient, >120 Excessive
+    - Potassium (K): <50 Deficient, 50-280 Sufficient, >280 Excessive
+    """
+    n_val = float(features["nitrogen"])
+    p_val = float(features["phosphorus"])
+    k_val = float(features["potassium"])
+    ph_val = float(features["ph"])
+
+    def _classify(value: float, low: float, high: float, unit: str, basis: str) -> dict[str, Any]:
+        if value < low:
+            status = "Deficient"
+            note = f"Measured {value:.1f} {unit} is below the {low:.0f} {unit} sufficiency cutoff."
+        elif value <= high:
+            status = "Sufficient"
+            note = f"Measured {value:.1f} {unit} lies within the {low:.0f}-{high:.0f} {unit} target band."
+        else:
+            status = "Excessive"
+            note = f"Measured {value:.1f} {unit} exceeds {high:.0f} {unit}; monitor salt/antagonism buildup."
+        return {
+            "classification": status,
+            "measured_value": round(value, 2),
+            "unit": unit,
+            "thresholds": {"deficient_below": low, "sufficient_max": high},
+            "basis": basis,
+            "note": note,
+        }
+
+    ph_bioavailability_note = None
+    if ph_val < 5.5:
+        ph_bioavailability_note = (
+            "Acidic soil (pH < 5.5) strongly reduces Phosphorus fixation efficiency; confirm with agronomist before high P dosing."
+        )
+    elif ph_val > 8.0:
+        ph_bioavailability_note = (
+            "Alkaline soil (pH > 8.0) precipitates Calcium-Phosphates and reduces P/micronutrient uptake."
+        )
+
+    return {
+        "method": "rule_based_agronomic_fallback",
+        "is_ml_prediction": False,
+        "unit": "mg/kg",
+        "source_basis": "Aligned ICAR Soil Health Card / Indian soil-testing threshold heuristics (mg/kg)",
+        "disclaimer": (
+            "Rule-based agronomic classification (NOT an ML probability output). "
+            "Individual ML NPK models remain disabled until validated laboratory-labeled targets are available."
+        ),
+        "ph_interaction_note": ph_bioavailability_note,
+        "assessments": {
+            "nitrogen_status": _classify(
+                n_val,
+                low=110.0,
+                high=220.0,
+                unit="mg/kg",
+                basis="Soil Health Card / engine.py baseline (110-220 mg/kg optimal band)",
+            ),
+            "phosphorus_status": _classify(
+                p_val,
+                low=20.0,
+                high=120.0,
+                unit="mg/kg",
+                basis="Soil Health Card / engine.py Olsen/Bray threshold heuristic (20-120 mg/kg non-deficient band)",
+            ),
+            "potassium_status": _classify(
+                k_val,
+                low=50.0,
+                high=280.0,
+                unit="mg/kg",
+                basis="Soil Health Card / engine.py neutral ammonium acetate heuristic (50-280 mg/kg non-deficient band)",
+            ),
+        },
+    }
+
+
 def predict_npk_deficiency(
     features: dict[str, float],
     artifacts_dir: Path = ARTIFACTS_DIR,
@@ -407,21 +491,33 @@ def predict_npk_deficiency(
     """Predict N, P, and K deficiency status using saved GradientBoosting models.
 
     Gracefully returns `NOT_TRAINED: INSUFFICIENT_VALIDATED_LABELS` if no trained
-    artifact exists instead of crashing or substituting rule-based heuristics.
+    artifact exists instead of crashing or substituting rule-based heuristics into ML fields,
+    while attaching an explicitly labeled `rule_based_fallback` structure.
     """
     df_row = validate_feature_payload(features)
     status_info = get_ml_status(artifacts_dir=artifacts_dir)
     model_path = artifacts_dir / MODEL_FILENAME
 
     if not status_info["available"] or not model_path.is_file():
+        from backend.app.services.ml.npk_regressor import predict_npk_regression
+
+        reg_out = predict_npk_regression(features, artifacts_dir=artifacts_dir)
         return {
             "available": False,
             "status": status_info["status"],
             "model_version": None,
             "predictions": None,
+            "diagnostic_method": (
+                "ml_regression_plus_agronomic_threshold"
+                if reg_out.get("available")
+                else "rule_based_fallback"
+            ),
+            "regression_available": bool(reg_out.get("available")),
+            "npk_regression": reg_out if reg_out.get("available") else None,
+            "rule_based_fallback": rule_based_npk_fallback(features),
             "message": status_info.get(
                 "reason",
-                "Trained NPK classification model is not available.",
+                "Trained direct NPK classification model is not available.",
             ),
         }
 
@@ -448,7 +544,10 @@ def predict_npk_deficiency(
     return {
         "available": True,
         "status": "TRAINED",
+        "diagnostic_method": "trained_direct_classifier",
         "model_version": bundle.get("model_version", MODEL_VERSION),
         "predictions": predictions,
+        "regression_available": False,
+        "npk_regression": None,
         "message": "Predicted using trained GradientBoostingClassifier models.",
     }

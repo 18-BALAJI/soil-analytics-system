@@ -1,0 +1,36 @@
+.git
+.gitignore
+.venv
+venv
+.pytest_cache
+.mypy_cache
+__pycache__
+*.pyc
+*.pyo
+*.log
+
+# Environment files & local secrets
+.env
+.env.*
+frontend/.env.local
+frontend/.env.*
+!**/.env.example
+!**/.env.local.example
+
+# Node & build caches
+frontend/node_modules
+frontend/.next
+frontend/out
+frontend/tsconfig.tsbuildinfo
+
+# Local datasets & user-uploaded private files (keep labels manifests + ml_artifacts)
+data/raw/*
+data/processed/*
+data/external/*
+data/uploads/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!data/external/.gitkeep
+!data/labels/*.json
+
+docs

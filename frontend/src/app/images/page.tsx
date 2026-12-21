@@ -1,593 +1,594 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  AlertCircle,
   Camera,
-  ChevronRight,
-  Images,
-  Maximize2,
-  RefreshCw,
+  ChevronDown,
+  Eye,
+  Filter,
+  Image as ImageIcon,
+  Microscope,
   Search,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
+import ConfirmationDialog from "../components/ConfirmationDialog";
 import DashboardLayout from "../components/DashboardLayout";
+import EmptyState from "../components/EmptyState";
+import ErrorState from "../components/ErrorState";
+import ImageViewer, { ImageStageItem } from "../components/ImageViewer";
+import LoadingSkeleton from "../components/LoadingSkeleton";
+import MetricCard from "../components/MetricCard";
+import PageHeader from "../components/PageHeader";
+import StatusBadge from "../components/StatusBadge";
+import Toast, { ToastTone } from "../components/Toast";
 import {
   CnnPredictionResult,
   SoilImage,
+  SoilRecord,
   VisualAnalysisResult,
   soilImageFileUrl,
   soilImagesApi,
+  soilRecordsApi,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 
-function SoilImageCard({
-  image,
-  onInspect,
-  onDelete,
-}: {
-  image: SoilImage;
-  onInspect: (image: SoilImage) => void;
-  onDelete: (image: SoilImage) => void;
-}) {
-  const { lang, tx } = useI18n();
-  const [variant, setVariant] = useState<"processed" | "original">("processed");
-  const [failed, setFailed] = useState(false);
-
-  function handleError() {
-    if (variant === "processed") {
-      setVariant("original");
-    } else {
-      setFailed(true);
-    }
-  }
-
-  return (
-    <article className="group relative flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm hover:shadow-md transition-all">
-      {/* Thumbnail Container */}
-      <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100">
-        {failed ? (
-          <div className="flex h-full w-full items-center justify-center p-4 text-center text-xs font-semibold text-slate-400">
-            Stored Image File Unavailable
-          </div>
-        ) : (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={soilImageFileUrl(image.image_id, variant)}
-            alt={image.original_filename || "Soil sample"}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-            onError={handleError}
-          />
-        )}
-
-        {/* Hover Quick View Trigger */}
-        <div className="absolute inset-0 flex items-center justify-center bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-2xs">
-          <button
-            type="button"
-            onClick={() => onInspect(image)}
-            className="flex items-center gap-1.5 rounded-xl bg-white/95 px-3.5 py-2 text-xs font-bold text-slate-900 shadow-md hover:bg-white"
-          >
-            <Maximize2 size={14} />
-            <span>{tx("Inspect & Compare")}</span>
-          </button>
-        </div>
-
-        {/* Status Badge */}
-        <span className="absolute left-3 top-3 rounded-full bg-slate-900/80 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
-          #{image.image_id} · {image.segmentation_status === "grabcut_segmented" ? tx("Segmented") : image.segmentation_status === "fallback_corrected" ? tx("Fallback") : "224x224"}
-        </span>
-
-        {/* Delete button */}
-        <button
-          type="button"
-          onClick={() => onDelete(image)}
-          className="absolute right-3 top-3 rounded-lg bg-white/90 p-1.5 text-slate-600 hover:bg-rose-50 hover:text-rose-600 shadow-sm transition-colors"
-          title="Delete image"
-        >
-          <Trash2 size={14} />
-        </button>
-      </div>
-
-      {/* Card Metadata */}
-      <div className="flex flex-1 flex-col justify-between p-4">
-        <div>
-          <h4 className="truncate text-sm font-bold text-slate-800">
-            {image.original_filename || image.filename}
-          </h4>
-          <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
-            <span>
-              {image.soil_id ? (
-                <Link
-                  href={`/records?view=${image.soil_id}`}
-                  className="font-bold text-emerald-700 hover:underline"
-                >
-                  Record #{image.soil_id}
-                </Link>
-              ) : (
-                tx("Unassigned record")
-              )}
-            </span>
-            <span className="capitalize">{image.processing_status || "Processed"}</span>
-          </div>
-        </div>
-
-        <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-[11px] text-slate-400">
-          <span>
-            {new Date(image.uploaded_at).toLocaleDateString(lang === "en" ? "en-IN" : lang, {
-              month: "short",
-              day: "numeric",
-              year: "numeric",
-            })}
-          </span>
-          <button
-            type="button"
-            onClick={() => onInspect(image)}
-            className="font-bold text-emerald-700 hover:text-emerald-800 flex items-center gap-0.5"
-          >
-            <span>{tx("CV Analysis")}</span>
-            <ChevronRight size={13} />
-          </button>
-        </div>
-      </div>
-    </article>
-  );
+function formatShortDate(iso?: string | null) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
+type GalleryFilter = "all" | "linked" | "unlinked" | "segmented";
+
 export default function ImagesPage() {
-  const { tx, translateTerm } = useI18n();
+  const { tx, txf } = useI18n();
   const [images, setImages] = useState<SoilImage[]>([]);
+  const [recordsById, setRecordsById] = useState<Record<number, SoilRecord>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
-  const [inspectingImage, setInspectingImage] = useState<SoilImage | null>(null);
-  const [visualAnalysis, setVisualAnalysis] = useState<VisualAnalysisResult | null>(null);
-  const [cnnPrediction, setCnnPrediction] = useState<CnnPredictionResult | null>(null);
-  const [loadingAnalysis, setLoadingAnalysis] = useState(false);
-  const [inspectVariant, setInspectVariant] = useState<"compare-all" | "original" | "corrected" | "segmented" | "heatmap" | "gradcam">("compare-all");
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterMode, setFilterMode] = useState<GalleryFilter>("all");
+
+  // Detailed inspector modal
+  const [selectedImage, setSelectedImage] = useState<SoilImage | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [visualDetail, setVisualDetail] = useState<VisualAnalysisResult["analysis"] | null>(null);
+  const [cnnDetail, setCnnDetail] = useState<CnnPredictionResult | null>(null);
+
+  // Delete dialog
+  const [deleteTarget, setDeleteTarget] = useState<SoilImage | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
+
+  const loadGallery = useCallback(async (showSpinner = true) => {
+    if (showSpinner) setLoading(true);
     setError("");
     try {
-      setImages(await soilImagesApi.list());
-    } catch (cause) {
+      const [imgs, recs] = await Promise.all([
+        soilImagesApi.list(),
+        soilRecordsApi.list().catch(() => []),
+      ]);
+      const recMap: Record<number, SoilRecord> = {};
+      recs.forEach((r) => {
+        recMap[r.id] = r;
+      });
+      setImages(imgs);
+      setRecordsById(recMap);
+    } catch (err) {
       setError(
-        cause instanceof Error ? cause.message : "Unable to load soil images.",
+        err instanceof Error
+          ? err.message
+          : tx("Failed to load your farm photo gallery.", { hi: "आपकी फ़ोटो गैलरी लोड नहीं हो सकी।" }),
       );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [tx]);
 
   useEffect(() => {
-    let active = true;
-    soilImagesApi
-      .list()
-      .then((data) => {
-        if (active) setImages(data);
-      })
-      .catch((cause: unknown) => {
-        if (active)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Unable to load soil images.",
-          );
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+    const timer = window.setTimeout(() => {
+      void loadGallery(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadGallery]);
 
-  // Inspect modal handler
-  async function handleInspect(image: SoilImage) {
-    setInspectingImage(image);
-    setLoadingAnalysis(true);
-    setVisualAnalysis(null);
-    setCnnPrediction(null);
-    try {
-      const [data, cnn] = await Promise.all([
-        soilImagesApi.visualAnalysis(image.image_id),
-        soilImagesApi.cnnPredict(image.image_id).catch(() => null),
-      ]);
-      setVisualAnalysis(data);
-      setCnnPrediction(cnn);
-    } catch {
-      // Image analysis failed or file missing
-      setVisualAnalysis(null);
-      setCnnPrediction(null);
-    } finally {
-      setLoadingAnalysis(false);
-    }
-  }
+  const displayNameForImage = useCallback(
+    (img: SoilImage): string => {
+      const linked = img.soil_id ? recordsById[img.soil_id] : null;
+      if (linked?.farm_field) return linked.farm_field;
+      if (linked?.sample_code) return linked.sample_code;
+      return tx("Field Soil Photo", { hi: "खेत की मिट्टी फ़ोटो", kn: "ಹೊಲದ ಮಣ್ಣಿನ ಚಿತ್ರ", ta: "வயல் மண் படம்" });
+    },
+    [recordsById, tx],
+  );
 
-  async function handleDelete(image: SoilImage) {
-    if (
-      !window.confirm(
-        `Delete image #${image.image_id} (${image.original_filename || image.filename})? Physical storage files will also be removed.`,
-      )
-    )
-      return;
-    try {
-      await soilImagesApi.remove(image.image_id);
-      if (inspectingImage?.image_id === image.image_id) {
-        setInspectingImage(null);
+  const filteredImages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return images.filter((img) => {
+      const linkedRec = img.soil_id ? recordsById[img.soil_id] : null;
+      if (filterMode === "linked" && !img.soil_id) return false;
+      if (filterMode === "unlinked" && Boolean(img.soil_id)) return false;
+      if (filterMode === "segmented" && !img.has_segmented) return false;
+      if (q) {
+        const matchesSample = (linkedRec?.sample_code || "").toLowerCase().includes(q);
+        const matchesField = (linkedRec?.farm_field || "").toLowerCase().includes(q);
+        const matchesDate = formatShortDate(img.uploaded_at).toLowerCase().includes(q);
+        if (!matchesSample && !matchesField && !matchesDate) return false;
       }
-      await refresh();
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Unable to delete image.",
-      );
-    }
-  }
+      return true;
+    });
+  }, [images, recordsById, searchQuery, filterMode]);
 
-  const filteredImages = images.filter((img) => {
-    const term = search.trim().toLowerCase();
-    if (!term) return true;
-    return (
-      String(img.image_id).includes(term) ||
-      (img.original_filename || img.filename).toLowerCase().includes(term)
-    );
-  });
+  const openInspector = async (img: SoilImage) => {
+    setSelectedImage(img);
+    setDetailLoading(true);
+    setVisualDetail(null);
+    setCnnDetail(null);
+    try {
+      const [visRes, cnnRes] = await Promise.all([
+        soilImagesApi.visualAnalysis(img.image_id).catch(() => null),
+        soilImagesApi.cnnPredict(img.image_id).catch(() => null),
+      ]);
+      setVisualDetail(visRes?.analysis ?? null);
+      setCnnDetail(cnnRes);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const selectedIndex = useMemo(
+    () => (selectedImage ? filteredImages.findIndex((i) => i.image_id === selectedImage.image_id) : -1),
+    [selectedImage, filteredImages],
+  );
+
+  const selectedStages: ImageStageItem[] = useMemo(() => {
+    if (!selectedImage) return [];
+    const stages: ImageStageItem[] = [
+      {
+        id: "original",
+        label: tx("Original Photo", { hi: "मूल फ़ोटो" }),
+        src: soilImageFileUrl(selectedImage.image_id, "original"),
+        shows: tx("Original soil photo taken in the field.", {
+          hi: "खेत में ली गई मूल मिट्टी की फ़ोटो।",
+        }),
+        doesNotProve: tx("A photograph alone cannot measure chemical laboratory nutrients.", {
+          hi: "केवल फ़ोटो प्रयोगशाला रासायनिक मान नहीं मापती।",
+        }),
+      },
+    ];
+
+    if (selectedImage.has_corrected) {
+      stages.push({
+        id: "corrected",
+        label: tx("Lighting Balanced", { hi: "रोशनी संतुलित" }),
+        src: soilImageFileUrl(selectedImage.image_id, "corrected"),
+        shows: tx("Automatic lighting & soil focus adjustment reducing glare.", {
+          hi: "तेज़ धूप कम करने के लिए स्वचालित रोशनी संतुलन।",
+        }),
+        doesNotProve: tx("Helps inspect colour evenly; not a soil chemistry test.", {
+          hi: "यह दृश्य स्पष्टता सुधारता है, प्रयोगशाला परीक्षण नहीं।",
+        }),
+      });
+    }
+
+    if (selectedImage.has_segmented) {
+      stages.push({
+        id: "segmented",
+        label: tx("Soil Focus View", { hi: "मिट्टी मुख्य दृश्य" }),
+        src: soilImageFileUrl(selectedImage.image_id, "segmented"),
+        shows: tx("Separates the soil grains cleanly from background clutter.", {
+          hi: "पृष्ठभूमि से अलग की गई मिट्टी की सतह।",
+        }),
+        doesNotProve: tx("Inspects visible topsoil rather than deeper roots.", {
+          hi: "केवल ऊपरी सतह दिखाता है।",
+        }),
+      });
+    }
+
+    stages.push({
+      id: "saliency",
+      label: tx("Humus & Texture View", { hi: "ह्यूमस और बनावट" }),
+      src: soilImagesApi.explainHeatmapUrl(selectedImage.image_id),
+      shows: tx("Highlights dark organic humus zones and surface texture.", {
+        hi: "गहरे जैविक ह्यूमस और सतही बनावट को दर्शाता है।",
+      }),
+      doesNotProve: tx("Reflects colour & grain contrast, not nitrogen concentration.", {
+        hi: "यह रंग और बनावट दर्शाता है, नाइट्रोजन मात्रा नहीं।",
+      }),
+    });
+
+    if (cnnDetail?.available) {
+      stages.push({
+        id: "gradcam",
+        label: tx("Soil Focus Map", { hi: "मृदा फ़ोकस मानचित्र" }),
+        src: soilImagesApi.gradcamUrl(selectedImage.image_id),
+        badge: tx("AI Soil Texture Scan", { hi: "AI बनावट स्कैन" }),
+        shows: tx("Warm highlights show which areas shaped the soil texture check.", {
+          hi: "नारंगी/लाल हिस्से मॉडल के ध्यान क्षेत्र दर्शाते हैं।",
+        }),
+        doesNotProve: tx("Explains grain texture focus, not chemical soil fertility.", {
+          hi: "कण आकार पर ध्यान दिखाता है, रासायनिक उर्वरता नहीं।",
+        }),
+      });
+    }
+
+    return stages;
+  }, [selectedImage, cnnDetail, tx]);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await soilImagesApi.remove(deleteTarget.image_id);
+      setImages((prev) => prev.filter((i) => i.image_id !== deleteTarget.image_id));
+      if (selectedImage?.image_id === deleteTarget.image_id) {
+        setSelectedImage(null);
+      }
+      setDeleteTarget(null);
+      setToast({
+        message: tx("Photo removed from gallery.", { hi: "फ़ोटो गैलरी से हटाई गई।" }),
+        tone: "success",
+      });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : tx("Failed to remove photo.", { hi: "फ़ोटो हटाने में समस्या।" }),
+        tone: "error",
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
-    <DashboardLayout>
-      {/* Top Banner */}
-      <div className="mb-8 flex flex-col justify-between gap-4 md:flex-row md:items-center">
-        <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-            <Camera size={12} /> {tx("Computer Vision Telemetry")}
-          </span>
-          <h2 className="mt-2 text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
-            {tx("Soil Vision Gallery")}
-          </h2>
-          <p className="mt-1 text-sm text-slate-500">
-            {tx("Preprocessed 224x224 soil image tensors and visual inspection tools")}
-          </p>
-        </div>
+    <DashboardLayout title={tx("Photo Gallery", { hi: "फ़ोटो गैलरी", kn: "ಚಿತ್ರ ಗ್ಯಾಲರಿ", ta: "புகைப்படத் தொகுப்பு" })}>
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow={tx("Field Photos", { hi: "खेत की तस्वीरें" })}
+          title={tx("Photo Gallery", { hi: "फ़ोटो गैलरी" })}
+          subtitle={tx("Browse soil photos by field and date, and tap any photo to view Smart Photo Soil Check insights.", {
+            hi: "खेत और तारीख के अनुसार अपनी मिट्टी की तस्वीरें देखें और स्मार्ट फ़ोटो जांच खोलें।",
+          })}
+          actions={
+            <Link
+              href="/analysis?tab=photo"
+              className="ss-btn-tactile inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#174B35] hover:bg-[#1E6044] border border-[#25A56A]/40 text-[#E8EEE8] text-xs sm:text-sm font-semibold"
+            >
+              <Camera className="w-4 h-4 text-[#C5A66A]" />
+              <span>{tx("Add Field Photo", { hi: "नई फ़ोटो जांचें" })}</span>
+            </Link>
+          }
+        />
 
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => void refresh()}
-            disabled={loading}
-            className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all disabled:opacity-50"
-          >
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            <span>{tx("Sync")}</span>
-          </button>
+        {error && <ErrorState message={error} onRetry={() => void loadGallery()} />}
 
-          <Link
-            href="/analysis"
-            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-emerald-600/20 hover:from-emerald-700 hover:to-teal-700 transition-all"
-          >
-            <Camera size={15} />
-            <span>{tx("Upload Capture")}</span>
-          </Link>
-        </div>
-      </div>
-
-      {error && (
-        <div
-          role="alert"
-          className="mb-6 flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/80 p-4 text-sm text-rose-800"
-        >
-          <AlertCircle size={20} className="text-rose-600 shrink-0 mt-0.5" />
-          <div className="flex-1">
-            <p className="font-bold">Notice</p>
-            <p className="mt-0.5 text-rose-700 text-xs">{error}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setError("")}
-            className="text-xs font-bold text-rose-800 underline"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Search Input */}
-      <div className="mb-6 w-full max-w-sm">
-        <div className="relative">
-          <Search size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={tx("Search by sample code, farm field, or image ID...")}
-            className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-4 py-2.5 text-sm font-medium outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 shadow-2xs"
+        {loading ? (
+          <LoadingSkeleton variant="gallery" />
+        ) : images.length === 0 ? (
+          <EmptyState
+            icon={<ImageIcon className="w-7 h-7" />}
+            title={tx("No field photos yet", { hi: "अभी कोई फ़ोटो नहीं है" })}
+            description={tx("Take or upload a field soil photo during a Soil Check to inspect grain texture and colour clarity.", {
+              hi: "मिट्टी की बनावट और रंग देखने के लिए जांच के दौरान एक खेत फ़ोटो जोड़ें।",
+            })}
+            actionLabel={tx("Take a Photo Check", { hi: "फ़ोटो जांच शुरू करें" })}
+            actionHref="/analysis?tab=photo"
+            secondaryLabel={tx("Full Soil Check", { hi: "पूर्ण मृदा जांच" })}
+            secondaryHref="/analysis"
           />
-        </div>
+        ) : (
+          <div className="space-y-6">
+            {/* Gallery KPI Row */}
+            <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <MetricCard
+                accent="forest"
+                label={tx("Field Photos", { hi: "कुल तस्वीरें" })}
+                value={images.length}
+                unit={tx("photos", { hi: "फ़ोटो" })}
+                icon={<ImageIcon className="w-4 h-4" />}
+              />
+              <MetricCard
+                label={tx("Linked to Lab Reports", { hi: "रिपोर्ट से जुड़ी" })}
+                value={images.filter((i) => Boolean(i.soil_id)).length}
+                unit={tx("reports", { hi: "रिपोर्ट" })}
+                icon={<Microscope className="w-4 h-4" />}
+              />
+              <MetricCard
+                accent="gold"
+                label={tx("Smart Photo Soil Checks", { hi: "तैयार फ़ोटो जांच" })}
+                value={images.filter((i) => Boolean(i.has_segmented || i.has_corrected)).length}
+                unit={tx("ready", { hi: "तैयार" })}
+                icon={<Camera className="w-4 h-4" />}
+              />
+            </section>
+
+            {/* Search & Filters */}
+            <section className="ss-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-[#7D8C82] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={tx("Search by field name, Sample ID, or date...", { hi: "खेत नाम, नमूना आईडी या तारीख खोजें..." })}
+                  className="ss-input pl-9"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#C5A66A] mr-1">
+                  <Filter className="w-3.5 h-3.5" />
+                </span>
+                {(
+                  [
+                    { id: "all", label: tx("All Photos", { hi: "सभी फ़ोटो" }) },
+                    { id: "linked", label: tx("Linked to Report", { hi: "रिपोर्ट सहित" }) },
+                    { id: "segmented", label: tx("Lighting Adjusted", { hi: "संतुलित दृश्य" }) },
+                    { id: "unlinked", label: tx("Quick Photos", { hi: "स्वतंत्र फ़ोटो" }) },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setFilterMode(item.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                      filterMode === item.id
+                        ? "bg-[#174B35] text-[#E8EEE8] border-[#25A56A]/45"
+                        : "bg-[#17241C] text-[#9BA99F] border-[#29372D] hover:text-[#E8EEE8]"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Clean Uniform Photo Grid */}
+            {filteredImages.length === 0 ? (
+              <div className="ss-card p-8 text-center text-sm text-[#9BA99F]">
+                {tx("No field photos match your filter.", { hi: "इस फ़िल्टर से कोई फ़ोटो नहीं मिली।" })}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+                {filteredImages.map((img) => {
+                  const linked = img.soil_id ? recordsById[img.soil_id] : null;
+                  const cardTitle = displayNameForImage(img);
+                  const dateText = formatShortDate(img.uploaded_at);
+                  return (
+                    <article
+                      key={img.image_id}
+                      className="ss-card ss-card-interactive overflow-hidden flex flex-col justify-between"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void openInspector(img)}
+                        className="relative aspect-[4/3] w-full bg-[#090E0B] overflow-hidden group text-left"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={soilImageFileUrl(img.image_id, "original")}
+                          alt={cardTitle}
+                          className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                        />
+                        <div className="absolute inset-x-0 top-0 p-2.5 flex items-center justify-between gap-1.5">
+                          <span className="px-2.5 py-0.5 rounded-md bg-[#090E0B]/85 border border-[#29372D] text-[#E8EEE8] text-[11px] font-semibold backdrop-blur-xs truncate max-w-[65%]">
+                            {linked?.farm_field || linked?.sample_code || tx("Field Photo", { hi: "खेत फ़ोटो" })}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-[#111B15]/90 border border-[#29372D] text-[#C5A66A] text-[10px] font-semibold tabular-nums shrink-0">
+                            {dateText}
+                          </span>
+                        </div>
+                        <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#111B15]/90 border border-[#29372D] text-[#E8EEE8] text-[11px] font-semibold shadow-xs opacity-95 group-hover:opacity-100">
+                          <Eye className="w-3.5 h-3.5 text-[#C5A66A]" />
+                          <span>{tx("View", { hi: "देखें" })}</span>
+                        </span>
+                      </button>
+
+                      <div className="p-4 space-y-2.5 flex-1 flex flex-col justify-between">
+                        <div className="space-y-1">
+                          <p className="text-sm font-semibold text-[#E8EEE8] truncate">{cardTitle}</p>
+                          <div className="flex items-center justify-between gap-2 text-xs text-[#9BA99F]">
+                            <span className="font-mono text-[11px] tabular-nums truncate">
+                              {linked?.sample_code || dateText}
+                            </span>
+                            <StatusBadge label={tx("Ready", { hi: "तैयार" })} tone="optimal" />
+                          </div>
+                        </div>
+
+                        <div className="pt-2.5 border-t border-[#29372D] flex items-center justify-between gap-2">
+                          {linked ? (
+                            <Link
+                              href="/records"
+                              className="text-xs font-semibold text-[#25A56A] hover:text-[#6BD49E]"
+                            >
+                              {tx("Open Soil Report →", { hi: "मृदा रिपोर्ट देखें →" })}
+                            </Link>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void openInspector(img)}
+                              className="text-xs font-semibold text-[#25A56A] hover:text-[#6BD49E]"
+                            >
+                              {tx("Open Photo Check →", { hi: "फ़ोटो जांच खोलें →" })}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(img)}
+                            title={tx("Delete Photo", { hi: "फ़ोटो हटाएं" })}
+                            aria-label={`Delete ${cardTitle}`}
+                            className="p-1.5 rounded-lg hover:bg-[#2D1416] text-[#E58A8A] transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Gallery Grid */}
-      {loading ? (
-        <div className="py-24 text-center">
-          <RefreshCw size={28} className="mx-auto text-emerald-600 animate-spin" />
-          <p className="mt-3 text-sm font-semibold text-slate-600">
-            {tx("Checking...")}
-          </p>
-        </div>
-      ) : filteredImages.length === 0 ? (
-        <div className="rounded-3xl border border-slate-200/80 bg-white py-24 text-center shadow-sm">
-          <Images size={36} className="mx-auto text-slate-300" />
-          <h4 className="mt-3 text-base font-bold text-slate-800">
-            {search ? tx("No records match your query") : tx("No Soil Captures Uploaded Yet")}
-          </h4>
-          <p className="mt-1 text-xs text-slate-400 max-w-xs mx-auto">
-            {tx("Upload Soil Photograph")}
-          </p>
-          <Link
-            href="/analysis"
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
-          >
-            <Camera size={14} />
-            <span>{tx("Upload Capture")}</span>
-          </Link>
-        </div>
-      ) : (
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {filteredImages.map((image) => (
-            <SoilImageCard
-              key={image.image_id}
-              image={image}
-              onInspect={handleInspect}
-              onDelete={handleDelete}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* Image Inspector & Computer Vision Analysis Modal */}
-      {inspectingImage && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
-          <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white shadow-2xl border border-slate-200">
-            {/* Modal Header */}
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-6 py-4">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                  {tx("Soil Vision Telemetry & Inspection")}
-                </span>
-                <h3 className="text-xl font-extrabold text-slate-900 tracking-tight">
-                  {inspectingImage.original_filename || inspectingImage.filename}
-                </h3>
+      {/* Sequential Photo Inspector Modal */}
+      {selectedImage && (
+        <div
+          className="fixed inset-0 z-50 bg-[#050806]/82 backdrop-blur-sm overflow-y-auto p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Smart Photo Soil Check inspection"
+        >
+          <div className="max-w-5xl mx-auto bg-[#090E0B] rounded-2xl border border-[#29372D] shadow-2xl p-4 sm:p-6 space-y-5">
+            <div className="flex items-start justify-between gap-4 border-b border-[#29372D] pb-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C5A66A]">
+                  Smart Photo Soil Check
+                </p>
+                <h2 className="text-lg font-semibold text-[#E8EEE8] truncate">
+                  {displayNameForImage(selectedImage)}
+                </h2>
+                <p className="text-xs text-[#9BA99F] mt-0.5 tabular-nums">
+                  {formatShortDate(selectedImage.uploaded_at)}
+                  {selectedImage.soil_id && recordsById[selectedImage.soil_id]
+                    ? ` · ${recordsById[selectedImage.soil_id].sample_code}`
+                    : ""}
+                </p>
               </div>
               <button
                 type="button"
-                onClick={() => setInspectingImage(null)}
-                className="rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                onClick={() => setSelectedImage(null)}
+                aria-label="Close detail view"
+                className="w-9 h-9 rounded-lg bg-[#17241C] border border-[#29372D] flex items-center justify-center text-[#E8EEE8] hover:bg-[#1E2E24] shrink-0"
               >
-                <X size={18} />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-6 space-y-6">
-              {/* Display Mode Switcher */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 text-xs font-bold">
-                  {(["compare-all", "original", "corrected", "segmented", "heatmap", "gradcam"] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => setInspectVariant(mode)}
-                      className={`rounded-lg px-3 py-1.5 capitalize transition-all ${
-                        inspectVariant === mode
-                          ? "bg-white text-slate-900 shadow-2xs"
-                          : "text-slate-500 hover:text-slate-900"
-                      }`}
-                    >
-                      {mode === "heatmap"
-                        ? "Saliency Map"
-                        : mode === "gradcam"
-                        ? "CNN Grad-CAM"
-                        : mode.replace("-", " ")}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
-                    Status: {inspectingImage.processing_status || "processed"} ({inspectingImage.segmentation_status || "processed"})
-                  </span>
-                  <a
-                    href={soilImageFileUrl(inspectingImage.image_id, "original")}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-xs font-bold text-emerald-700 hover:underline"
-                  >
-                    Download Original &rarr;
-                  </a>
-                </div>
-              </div>
-
-              {/* Image Viewport */}
-              {inspectVariant === "compare-all" ? (
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <div className="space-y-2">
-                    <span className="text-xs font-bold text-slate-600 block">
-                      {tx("1. Original Capture")}
-                    </span>
-                    <div className="aspect-[4/3] rounded-2xl bg-black overflow-hidden border border-slate-200">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={soilImageFileUrl(inspectingImage.image_id, "original")}
-                        alt="Original"
-                        className="h-full w-full object-contain"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <span className="text-xs font-bold text-slate-600 block">
-                      {tx("2. Color Corrected (224x224)")}
-                    </span>
-                    <div className="aspect-[4/3] rounded-2xl bg-slate-900 overflow-hidden border border-slate-200">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={soilImageFileUrl(inspectingImage.image_id, "corrected")}
-                        alt="Color Corrected"
-                        className="h-full w-full object-contain"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <span className="text-xs font-bold text-slate-600 block">
-                      {tx("3. GrabCut Segmented")}
-                    </span>
-                    <div className="aspect-[4/3] rounded-2xl bg-slate-100 overflow-hidden border border-slate-200">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={soilImageFileUrl(inspectingImage.image_id, "segmented")}
-                        alt="GrabCut Segmented"
-                        className="h-full w-full object-contain"
-                      />
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="aspect-[16/9] w-full rounded-2xl bg-black overflow-hidden border border-slate-200">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={
-                      inspectVariant === "heatmap"
-                        ? soilImagesApi.explainHeatmapUrl(inspectingImage.image_id)
-                        : inspectVariant === "gradcam"
-                        ? soilImagesApi.gradcamUrl(inspectingImage.image_id)
-                        : soilImageFileUrl(inspectingImage.image_id, inspectVariant)
-                    }
-                    alt="Inspect focus"
-                    className="h-full w-full object-contain"
+            {detailLoading ? (
+              <LoadingSkeleton variant="form" />
+            ) : (
+              <div className="space-y-5">
+                <div className="ss-card p-5">
+                  <ImageViewer
+                    stages={selectedStages}
+                    hasPrevItem={selectedIndex > 0}
+                    hasNextItem={selectedIndex >= 0 && selectedIndex < filteredImages.length - 1}
+                    onPrevItem={() => {
+                      if (selectedIndex > 0) void openInspector(filteredImages[selectedIndex - 1]);
+                    }}
+                    onNextItem={() => {
+                      if (selectedIndex >= 0 && selectedIndex < filteredImages.length - 1) {
+                        void openInspector(filteredImages[selectedIndex + 1]);
+                      }
+                    }}
                   />
                 </div>
-              )}
 
-              {/* Computer Vision Analysis Breakdown */}
-              <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-5 space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-200/60 pb-3">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                    <Sparkles size={14} className="text-emerald-600" />
-                    {tx("OpenCV Color & Texture Feature Extraction")}
-                  </h4>
-                  {loadingAnalysis && (
-                    <span className="text-xs font-bold text-emerald-600 animate-pulse">
-                      Processing OpenCV filters...
-                    </span>
-                  )}
-                </div>
-
-                {visualAnalysis ? (
-                  <div className="grid gap-4 sm:grid-cols-3">
-                    {/* Color Swatch Card */}
-                    <div className="rounded-xl border border-slate-200 bg-white p-4">
-                      <span className="text-xs font-bold text-slate-500 uppercase tracking-wide block">
-                        {tx("Dominant Soil Tone")}
-                      </span>
-                      <div className="mt-3 flex items-center gap-3">
-                        <div
-                          className="h-10 w-10 rounded-xl border border-slate-300 shadow-inner"
-                          style={{
-                            backgroundColor:
-                              visualAnalysis.analysis.dominant_color_hex,
-                          }}
-                        />
-                        <div>
-                          <p className="font-mono text-xs font-bold text-slate-800">
-                            {visualAnalysis.analysis.dominant_color_hex.toUpperCase()}
+                {(cnnDetail || visualDetail) && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {cnnDetail?.available && cnnDetail.prediction && (
+                      <div className="ss-card p-5 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C5A66A]">
+                            AI Soil Texture Scan
+                          </span>
+                          <StatusBadge label="SoilSense AI" tone="ml" />
+                        </div>
+                        <p className="text-xl font-bold text-[#E8EEE8]">{cnnDetail.prediction}</p>
+                        {typeof cnnDetail.confidence === "number" && (
+                          <p className="text-xs text-[#9BA99F] tabular-nums">
+                            Confidence:{" "}
+                            <strong className="text-[#E8EEE8]">
+                              {Math.round(cnnDetail.confidence * 100)}%
+                            </strong>
                           </p>
-                          <p className="text-[11px] text-slate-400">
-                            RGB: {visualAnalysis.analysis.mean_rgb.r},{" "}
-                            {visualAnalysis.analysis.mean_rgb.g},{" "}
-                            {visualAnalysis.analysis.mean_rgb.b}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Soil Texture Estimation Card */}
-                    <div className="rounded-xl border border-slate-200 bg-white p-4">
-                      <span className="text-xs font-bold text-slate-500 uppercase tracking-wide block">
-                        {tx("Estimated Physical Texture")}
-                      </span>
-                      <p className="mt-2 text-sm font-extrabold text-emerald-800">
-                        {translateTerm(visualAnalysis.analysis.texture.estimated_class)}
-                      </p>
-                      <p className="mt-1 text-[11px] text-slate-500 line-clamp-2">
-                        {visualAnalysis.analysis.texture.description}
-                      </p>
-                    </div>
-
-                    {/* Image Quality & Lighting */}
-                    <div className="rounded-xl border border-slate-200 bg-white p-4">
-                      <span className="text-xs font-bold text-slate-500 uppercase tracking-wide block">
-                        {tx("Lighting & Sharpness")}
-                      </span>
-                      <div className="mt-2 space-y-1 text-xs">
-                        <div className="flex justify-between">
-                          <span className="text-slate-500">Sharpness:</span>
-                          <span className="font-bold text-slate-800">
-                            {visualAnalysis.analysis.texture.sharpness_score} / 100
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-500">Illumination:</span>
-                          <span className="font-bold text-emerald-700">
-                            {visualAnalysis.analysis.texture.illumination}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-500">Darkness / Humus:</span>
-                          <span className="font-bold text-slate-800">
-                            {visualAnalysis.analysis.soil_tone.darkness_index}%
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {cnnPrediction && (
-                      <div className="sm:col-span-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-indigo-800 uppercase tracking-wide">
-                            {tx("PyTorch CNN Physical Soil Grading")} ({cnnPrediction.backbone || "resnet18"})
-                          </span>
-                          <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
-                            {cnnPrediction.available
-                              ? `${translateTerm(cnnPrediction.prediction)} (${Math.round((cnnPrediction.confidence || 0) * 100)}%)`
-                              : cnnPrediction.status}
-                          </span>
-                        </div>
-                        {cnnPrediction.probabilities && (
-                          <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                            {Object.entries(cnnPrediction.probabilities).map(([cls, prob]) => (
-                              <div key={cls} className="rounded-lg bg-white p-2 border border-indigo-100 text-xs">
-                                <div className="flex justify-between font-semibold text-slate-700">
-                                  <span className="truncate">{translateTerm(cls)}</span>
-                                  <span>{Math.round(prob * 100)}%</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
                         )}
                       </div>
                     )}
+
+                    {visualDetail && (
+                      <div className="ss-card p-5 space-y-2.5">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C5A66A]">
+                          Surface & Colour Notes
+                        </span>
+                        <div className="grid grid-cols-2 gap-2.5 text-xs">
+                          <div className="rounded-lg bg-[#17241C] border border-[#29372D] p-2.5">
+                            <p className="text-[#9BA99F]">Soil Texture</p>
+                            <p className="font-semibold text-[#E8EEE8] mt-0.5">
+                              {visualDetail.texture.estimated_class}
+                            </p>
+                          </div>
+                          <div className="rounded-lg bg-[#17241C] border border-[#29372D] p-2.5">
+                            <p className="text-[#9BA99F]">Humus Sign</p>
+                            <p className="font-semibold text-[#E8EEE8] mt-0.5">
+                              {visualDetail.soil_tone.organic_matter_visual_indicator}
+                            </p>
+                          </div>
+                          <div className="rounded-lg bg-[#17241C] border border-[#29372D] p-2.5">
+                            <p className="text-[#9BA99F]">Lighting</p>
+                            <p className="font-semibold text-[#E8EEE8] mt-0.5">
+                              {visualDetail.texture.illumination}
+                            </p>
+                          </div>
+                          <div className="rounded-lg bg-[#17241C] border border-[#29372D] p-2.5">
+                            <p className="text-[#9BA99F]">Soil Colour</p>
+                            <p className="font-mono font-semibold text-[#E8EEE8] mt-0.5 flex items-center gap-1.5">
+                              <span
+                                className="w-3 h-3 rounded-full border border-[#E8EEE8]/25"
+                                style={{ backgroundColor: visualDetail.dominant_color_hex }}
+                              />
+                              {visualDetail.dominant_color_hex}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                ) : !loadingAnalysis ? (
-                  <p className="text-xs text-slate-500">
-                    Image file was not found on local storage or visual features could not be extracted.
+                )}
+
+                <details className="ss-card px-5 py-3.5 group">
+                  <summary className="cursor-pointer list-none flex items-center justify-between text-xs font-semibold text-[#9BA99F] hover:text-[#E8EEE8]">
+                    <span>{tx("Technical Details (For Agronomists)", { hi: "तकनीकी विवरण (कृषि विशेषज्ञों के लिए)" })}</span>
+                    <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
+                  </summary>
+                  <p className="text-xs text-[#9BA99F] mt-2 leading-relaxed">
+                    File: {selectedImage.original_filename || selectedImage.filename} ·{" "}
+                    {selectedImage.width && selectedImage.height
+                      ? `${selectedImage.width}×${selectedImage.height}px · `
+                      : ""}
+                    {cnnDetail?.backbone || "ResNet-18"} physical grain classifier + OpenCV HSV colour/texture pipeline.
                   </p>
-                ) : null}
+                </details>
               </div>
-            </div>
+            )}
           </div>
         </div>
       )}
+
+      <ConfirmationDialog
+        open={Boolean(deleteTarget)}
+        title={tx("Delete Field Photo?", { hi: "खेत की फ़ोटो हटाएं?" })}
+        description={
+          deleteTarget
+            ? txf('Permanently remove "{name}" from your gallery?', {
+                name: displayNameForImage(deleteTarget),
+              })
+            : ""
+        }
+        confirmLabel={tx("Delete Photo", { hi: "फ़ोटो हटाएं" })}
+        cancelLabel={tx("Cancel", { hi: "रद्द करें" })}
+        busy={deleting}
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      <Toast message={toast?.message ?? null} tone={toast?.tone} onClose={() => setToast(null)} />
     </DashboardLayout>
   );
 }

@@ -1,400 +1,539 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
-  Activity,
-  CheckCircle2,
-  Database,
-  ExternalLink,
-  HardDrive,
-  RefreshCw,
-  Server,
+  Edit3,
+  Globe,
+  KeyRound,
+  Layers,
+  LogOut,
+  Mail,
+  Plus,
   ShieldCheck,
-  Sliders,
-  Terminal,
+  Sun,
+  Trash2,
   UserRound,
 } from "lucide-react";
+import ConfirmationDialog from "../components/ConfirmationDialog";
 import DashboardLayout from "../components/DashboardLayout";
-import { API_URL, AuthUser, MlModelStatus, authApi, getHealth, mlApi } from "../lib/api";
+import ErrorState from "../components/ErrorState";
+import LanguagePicker from "../components/LanguagePicker";
+import LoadingSkeleton from "../components/LoadingSkeleton";
+import PageHeader from "../components/PageHeader";
+import StatusBadge from "../components/StatusBadge";
+import ThemeToggle from "../components/ThemeToggle";
+import Toast, { ToastTone } from "../components/Toast";
+import { AuthUser, SoilField, authApi, fieldsApi } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import Link from "next/link";
 
 export default function SettingsPage() {
-  const { tx, translateTerm } = useI18n();
-  const [health, setHealth] = useState<{
-    status: string;
-    database: string;
-    storage?: string;
-    version?: string;
-    migration_head?: string | null;
-  } | null>(null);
-  const [mlStatus, setMlStatus] = useState<MlModelStatus | null>(null);
+  const router = useRouter();
+  const { tx, txf } = useI18n();
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [fields, setFields] = useState<SoilField[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [lastCheck, setLastCheck] = useState<string>("");
-  const [account, setAccount] = useState<AuthUser | null>(null);
 
-  async function checkSystemHealth() {
-    setLoading(true);
+  // Add / Edit Farm Parcel form
+  const [showAddField, setShowAddField] = useState(false);
+  const [editingFieldId, setEditingFieldId] = useState<number | null>(null);
+  const [fieldCode, setFieldCode] = useState("");
+  const [fieldName, setFieldName] = useState("");
+  const [farmName, setFarmName] = useState("");
+  const [location, setLocation] = useState("");
+  const [areaValue, setAreaValue] = useState("");
+  const [areaUnit, setAreaUnit] = useState("acres");
+  const [currentCrop, setCurrentCrop] = useState("");
+  const [savingField, setSavingField] = useState(false);
+
+  // Delete parcel dialog
+  const [deleteFieldTarget, setDeleteFieldTarget] = useState<SoilField | null>(null);
+  const [deletingField, setDeletingField] = useState(false);
+
+  const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
+
+  const loadProfile = useCallback(async (showSpinner = true) => {
+    if (showSpinner) setLoading(true);
     setError("");
     try {
-      const [data, ml] = await Promise.all([
-        getHealth(),
-        mlApi.status().catch(() => null),
+      const [meRes, fieldsRes] = await Promise.all([
+        authApi.me(),
+        fieldsApi.list().catch(() => []),
       ]);
-      setHealth(data);
-      setMlStatus(ml);
-      setLastCheck(new Date().toLocaleTimeString("en-IN"));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Backend is unreachable.");
-      setHealth(null);
+      setUser(meRes);
+      setFields(fieldsRes);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : tx("Unable to load account details.", { hi: "खाता विवरण लोड नहीं हो सका।" }),
+      );
     } finally {
       setLoading(false);
     }
-  }
+  }, [tx]);
 
   useEffect(() => {
-    let active = true;
-    Promise.all([getHealth(), mlApi.status().catch(() => null)])
-      .then(([data, ml]) => {
-        if (active) {
-          setHealth(data);
-          setMlStatus(ml);
-          setLastCheck(new Date().toLocaleTimeString("en-IN"));
-        }
-      })
-      .catch((cause) => {
-        if (active) {
-          setError(cause instanceof Error ? cause.message : "Backend is unreachable.");
-          setHealth(null);
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+    const timer = window.setTimeout(() => {
+      void loadProfile(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadProfile]);
+
+  const resetFieldForm = () => {
+    setEditingFieldId(null);
+    setFieldCode("");
+    setFieldName("");
+    setFarmName("");
+    setLocation("");
+    setAreaValue("");
+    setAreaUnit("acres");
+    setCurrentCrop("");
+    setShowAddField(false);
+  };
+
+  const openEditField = (field: SoilField) => {
+    setEditingFieldId(field.id);
+    setFieldCode(field.field_code);
+    setFieldName(field.field_name);
+    setFarmName(field.farm_name || "");
+    setLocation(field.location || "");
+    setAreaValue(field.area_value ? String(field.area_value) : "");
+    setAreaUnit(field.area_unit || "acres");
+    setCurrentCrop(field.current_crop || "");
+    setShowAddField(true);
+  };
+
+  const handleCreateField = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if ((!editingFieldId && !fieldCode.trim()) || !fieldName.trim()) return;
+    setSavingField(true);
+    try {
+      if (editingFieldId !== null) {
+        const updated = await fieldsApi.update(editingFieldId, {
+          field_name: fieldName.trim(),
+          farm_name: farmName.trim() || undefined,
+          location: location.trim() || undefined,
+          area_value: areaValue ? Number(areaValue) : undefined,
+          area_unit: areaUnit,
+          current_crop: currentCrop.trim() || undefined,
+        });
+        setFields((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+        resetFieldForm();
+        setToast({
+          message: tx("Farm parcel updated.", { hi: "खेत विवरण अपडेट हो गया।" }),
+          tone: "success",
+        });
+      } else {
+        const created = await fieldsApi.create({
+          field_code: fieldCode.trim().toUpperCase(),
+          field_name: fieldName.trim(),
+          farm_name: farmName.trim() || undefined,
+          location: location.trim() || undefined,
+          area_value: areaValue ? Number(areaValue) : undefined,
+          area_unit: areaUnit,
+          current_crop: currentCrop.trim() || undefined,
+        });
+        setFields((prev) => [created, ...prev]);
+        resetFieldForm();
+        setToast({
+          message: tx("Farm field saved.", { hi: "खेत विवरण सहेजा गया।" }),
+          tone: "success",
+        });
+      }
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : tx("Failed to save farm parcel.", { hi: "खेत सहेजने में त्रुटि।" }),
+        tone: "error",
       });
-    return () => {
-      active = false;
-    };
-  }, []);
+    } finally {
+      setSavingField(false);
+    }
+  };
 
-  useEffect(() => {
-    let active = true;
-    authApi.me().then((data) => { if (active) setAccount(data); }).catch(() => undefined);
-    return () => { active = false; };
-  }, []);
+  const handleDeleteField = async () => {
+    if (!deleteFieldTarget) return;
+    setDeletingField(true);
+    try {
+      await fieldsApi.remove(deleteFieldTarget.id);
+      setFields((prev) => prev.filter((f) => f.id !== deleteFieldTarget.id));
+      setDeleteFieldTarget(null);
+      setToast({ message: tx("Field parcel removed.", { hi: "खेत हटाया गया।" }), tone: "success" });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : tx("Failed to remove field.", { hi: "हटाने में समस्या।" }),
+        tone: "error",
+      });
+    } finally {
+      setDeletingField(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await authApi.logout();
+    } catch {
+      // Redirect even if cookie cleared
+    }
+    router.replace("/login");
+  };
+
+  const isAdmin = Boolean(user?.roles?.includes("ADMIN"));
 
   return (
-    <DashboardLayout>
-      {/* Top Banner */}
-      <div className="mb-8 flex flex-col justify-between gap-4 md:flex-row md:items-center">
-        <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-            <Sliders size={12} /> {tx("System Diagnostics & Config")}
-          </span>
-          <h2 className="mt-2 text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
-            {tx("Platform Settings & Architecture")}
-          </h2>
-          <p className="mt-1 text-sm text-slate-500">
-            {tx("System configuration, database connectivity, and telemetry endpoints")}
-          </p>
-        </div>
+    <DashboardLayout title={tx("Profile & Settings", { hi: "प्रोफ़ाइल और सेटिंग्स", kn: "ಪ್ರೊಫೈಲ್ ಮತ್ತು ಸೆಟ್ಟಿಂಗ್‌ಗಳು", ta: "சுயவிவரம் மற்றும் அமைப்புகள்" })}>
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow={tx("Account & Preferences", { hi: "खाता और प्राथमिकताएँ" })}
+          title={tx("Profile, Farm Parcels & Settings", { hi: "प्रोफ़ाइल, खेत और सेटिंग्स" })}
+          subtitle={tx("Manage your personal profile, farm field parcels, language, and account security.", {
+            hi: "अपनी व्यक्तिगत प्रोफ़ाइल, खेत क्षेत्र, भाषा और खाता सुरक्षा प्रबंधित करें।",
+          })}
+        />
 
-        <button
-          type="button"
-          onClick={() => void checkSystemHealth()}
-          disabled={loading}
-          className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all disabled:opacity-50"
-        >
-          <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-          <span>{loading ? tx("Pinging...") : tx("Ping Services")}</span>
-        </button>
+        {error && <ErrorState message={error} onRetry={() => void loadProfile()} />}
+
+        {loading ? (
+          <LoadingSkeleton variant="form" />
+        ) : user ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left Column: Personal Profile & Security */}
+            <div className="lg:col-span-5 space-y-6">
+              <section className="ss-card overflow-hidden">
+                <div className="bg-gradient-to-br from-[#0B140F] via-[#111B15] to-[#174B35]/80 text-[#E8EEE8] p-6 flex items-center gap-4 border-b border-[#29372D]">
+                  <div className="w-14 h-14 rounded-xl bg-[#174B35] border border-[#C5A66A]/45 text-[#C5A66A] text-lg font-bold flex items-center justify-center shrink-0">
+                    {user.full_name
+                      .split(" ")
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((p) => p[0]?.toUpperCase())
+                      .join("") || "U"}
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-semibold truncate">{user.full_name}</h2>
+                    <p className="text-xs text-[#9BA99F] flex items-center gap-1.5 mt-0.5 truncate">
+                      <Mail className="w-3.5 h-3.5 text-[#25A56A] shrink-0" />
+                      <span className="truncate">{user.email || "—"}</span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-5 space-y-3 text-xs">
+                  <div className="flex items-center justify-between py-2 border-b border-[#29372D]">
+                    <span className="text-[#9BA99F] flex items-center gap-2">
+                      <UserRound className="w-4 h-4 text-[#C5A66A]" />
+                      {tx("Account Role", { hi: "खाता भूमिका" })}
+                    </span>
+                    <StatusBadge label={user.roles.join(", ")} tone="optimal" />
+                  </div>
+
+                  <div className="flex items-center justify-between py-2 border-b border-[#29372D]">
+                    <span className="text-[#9BA99F]">{tx("Email Verification", { hi: "ईमेल सत्यापन" })}</span>
+                    <StatusBadge
+                      label={user.is_email_verified ? tx("Verified", { hi: "सत्यापित" }) : tx("Pending", { hi: "लंबित" })}
+                      tone={user.is_email_verified ? "optimal" : "warning"}
+                    />
+                  </div>
+
+                  <div className="pt-2 flex flex-wrap gap-2.5">
+                    <Link
+                      href="/forgot-password"
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#17241C] hover:bg-[#1E2E24] border border-[#29372D] text-xs font-semibold text-[#E8EEE8] transition-colors"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-[#C5A66A]" />
+                      <span>{tx("Reset Password", { hi: "पासवर्ड बदलें" })}</span>
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => void handleSignOut()}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2D1416] hover:bg-[#3A191C] border border-[#5B272A] text-xs font-semibold text-[#E58A8A] transition-colors"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>{tx("Sign Out", { hi: "साइन आउट" })}</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              {/* Language & Voice Preference */}
+              <section className="ss-card p-6 space-y-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-[#174B35]/70 border border-[#25A56A]/30 text-[#C5A66A] flex items-center justify-center shrink-0">
+                    <Globe className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-semibold text-[#E8EEE8]">
+                      {tx("Language & Voice Advisory", { hi: "भाषा और आवाज़ प्राथमिकता" })}
+                    </h3>
+                    <p className="text-xs text-[#9BA99F] mt-0.5 leading-relaxed">
+                      {tx("Choose your preferred interface language. Spoken soil advisories also adapt to this selection.", {
+                        hi: "अपनी पसंदीदा भाषा चुनें। मृदा सलाह की आवाज़ भी इसी भाषा में चलेगी।",
+                      })}
+                    </p>
+                  </div>
+                </div>
+                <div>
+                  <LanguagePicker align="left" />
+                </div>
+              </section>
+
+              {/* Day / Night Appearance Preference */}
+              <section className="ss-card p-6 space-y-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-[#174B35]/70 border border-[#25A56A]/30 text-[#C5A66A] flex items-center justify-center shrink-0">
+                    <Sun className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-semibold text-[#E8EEE8]">
+                      {tx("Appearance")}
+                    </h3>
+                    <p className="text-xs text-[#9BA99F] mt-0.5 leading-relaxed">
+                      {tx("Choose Day (Light) or Night (Dark) mode across every screen.")}
+                    </p>
+                  </div>
+                </div>
+                <ThemeToggle variant="cards" />
+              </section>
+
+              {/* Admin Console Access ONLY for ADMIN role */}
+              {isAdmin && (
+                <section className="ss-card p-6 space-y-3 border-[#C5A66A]/30 bg-[#17241C]">
+                  <div className="flex items-center gap-2.5">
+                    <ShieldCheck className="w-5 h-5 text-[#C5A66A]" />
+                    <h3 className="text-sm font-semibold text-[#E8EEE8]">
+                      {tx("Administrator Diagnostics & User Management", { hi: "एडमिन डायग्नोस्टिक्स और उपयोगकर्ता प्रबंधन" })}
+                    </h3>
+                  </div>
+                  <p className="text-xs text-[#9BA99F] leading-relaxed">
+                    {tx("Inspect ML model versions, storage health, database status, and role assignments inside the Admin Console.", {
+                      hi: "ML मॉडल स्थिति, डेटाबेस स्वास्थ्य और उपयोगकर्ता भूमिकाएं देखें।",
+                    })}
+                  </p>
+                  <Link
+                    href="/admin/users"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#174B35] hover:bg-[#1E6044] border border-[#25A56A]/40 text-[#E8EEE8] text-xs font-semibold transition-colors"
+                  >
+                    <span>{tx("Open Admin Console →", { hi: "एडमिन कंसोल खोलें →" })}</span>
+                  </Link>
+                </section>
+              )}
+            </div>
+
+            {/* Right Column: Farm & Field Parcels */}
+            <div className="lg:col-span-7 ss-card p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-[#174B35]/70 border border-[#25A56A]/30 text-[#25A56A] flex items-center justify-center shrink-0">
+                    <Layers className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base sm:text-lg font-semibold text-[#E8EEE8]">
+                      {tx("Farm & Field Parcels", { hi: "खेत और प्लॉट विवरण" })}
+                    </h3>
+                    <p className="text-xs text-[#9BA99F] mt-0.5">
+                      {tx("Save your farm plots once so you can select them quickly during Soil Analysis and compare historical tests.", {
+                        hi: "अपने खेत एक बार सहेजें ताकि जांच में तुरंत चुन सकें और इतिहास तुलना कर सकें।",
+                      })}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (showAddField) resetFieldForm();
+                    else setShowAddField(true);
+                  }}
+                  className="ss-btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#174B35] hover:bg-[#1E6044] border border-[#25A56A]/40 text-[#E8EEE8] text-xs font-semibold shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[#C5A66A]" />
+                  <span>{showAddField ? tx("Close Form", { hi: "फॉर्म बंद करें" }) : tx("Add Field Parcel", { hi: "खेत जोड़ें" })}</span>
+                </button>
+              </div>
+
+              {showAddField && (
+                <form
+                  onSubmit={(e) => void handleCreateField(e)}
+                  className="rounded-xl border border-[#29372D] bg-[#17241C] p-4 space-y-3"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">
+                        Field Code <span className="text-[#E58A8A]">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        disabled={editingFieldId !== null}
+                        value={fieldCode}
+                        onChange={(e) => setFieldCode(e.target.value)}
+                        placeholder="e.g. PLOT-NORTH-01"
+                        className="ss-input font-mono disabled:opacity-50"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">
+                        Field Name <span className="text-[#E58A8A]">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        value={fieldName}
+                        onChange={(e) => setFieldName(e.target.value)}
+                        placeholder="e.g. North Irrigated Plot"
+                        className="ss-input"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">Farm Name (Optional)</label>
+                      <input
+                        type="text"
+                        value={farmName}
+                        onChange={(e) => setFarmName(e.target.value)}
+                        placeholder="e.g. Green Valley Farm"
+                        className="ss-input"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">Village / Location (Optional)</label>
+                      <input
+                        type="text"
+                        value={location}
+                        onChange={(e) => setLocation(e.target.value)}
+                        placeholder="e.g. Vadodara, Gujarat"
+                        className="ss-input"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <div className="flex-1">
+                        <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">Area (Optional)</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min={0.1}
+                          value={areaValue}
+                          onChange={(e) => setAreaValue(e.target.value)}
+                          placeholder="2.5"
+                          className="ss-input tabular-nums"
+                        />
+                      </div>
+                      <div className="w-28">
+                        <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">Unit</label>
+                        <select value={areaUnit} onChange={(e) => setAreaUnit(e.target.value)} className="ss-input">
+                          <option value="acres">acres</option>
+                          <option value="hectares">hectares</option>
+                          <option value="sq_m">sq_m</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">Current Crop (Optional)</label>
+                      <input
+                        type="text"
+                        value={currentCrop}
+                        onChange={(e) => setCurrentCrop(e.target.value)}
+                        placeholder="e.g. Wheat / Paddy"
+                        className="ss-input"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="submit"
+                      disabled={savingField}
+                      className="px-4 py-2 rounded-lg bg-[#C5A66A] hover:bg-[#D2B67E] text-[#090E0B] text-xs font-bold disabled:opacity-60"
+                    >
+                      {savingField ? tx("Saving...", { hi: "सहेज रहा है..." }) : tx("Save Parcel", { hi: "खेत सहेजें" })}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {fields.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#29372D] bg-[#0D1410] p-6 text-center text-xs text-[#9BA99F]">
+                  {tx("No saved farm parcels yet. Add your first field parcel above to link future soil tests.", {
+                    hi: "अभी कोई खेत सहेजा नहीं गया है। भविष्य के परीक्षणों को जोड़ने के लिए ऊपर खेत जोड़ें।",
+                  })}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {fields.map((field) => (
+                    <div
+                      key={field.id}
+                      className="rounded-xl border border-[#29372D] bg-[#17241C] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-semibold text-[#E8EEE8]">{field.field_name}</span>
+                          <span className="px-2 py-0.5 rounded-md bg-[#090E0B] border border-[#29372D] text-[#C5A66A] font-mono text-[11px] font-semibold">
+                            {field.field_code}
+                          </span>
+                          <StatusBadge label={`${field.record_count} tests`} tone="neutral" />
+                        </div>
+                        <p className="text-xs text-[#9BA99F]">
+                          {[
+                            field.farm_name,
+                            field.location,
+                            field.area_value ? `${field.area_value} ${field.area_unit || "acres"}` : null,
+                            field.current_crop ? `Crop: ${field.current_crop}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "Saved parcel"}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditField(field)}
+                          title={tx("Edit parcel", { hi: "खेत संपादित करें" })}
+                          aria-label={`Edit field ${field.field_name}`}
+                          className="p-2 rounded-lg bg-[#111B15] hover:bg-[#1E2E24] border border-[#29372D] text-[#E8EEE8] transition-colors"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteFieldTarget(field)}
+                          title={tx("Remove parcel", { hi: "खेत हटाएं" })}
+                          aria-label={`Delete field ${field.field_name}`}
+                          className="p-2 rounded-lg bg-[#111B15] hover:bg-[#2D1416] border border-[#29372D] hover:border-[#5B272A] text-[#E58A8A] transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
       </div>
 
-      <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-50 text-emerald-900"><UserRound size={19} /></span>
-            <div><h3 className="text-sm font-semibold text-slate-900">{tx("Account & Security")}</h3><p className="mt-1 text-xs text-slate-500">{tx("Account status, roles, and access control")}</p></div>
-          </div>
-          <Link href="/forgot-password" className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">{tx("Forgot password?")}</Link>
-        </div>
-        {account ? <dl className="mt-5 grid gap-4 border-t border-slate-100 pt-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
-          <div><dt className="text-slate-500">{tx("Name")}</dt><dd className="mt-1 font-medium text-slate-900">{account.full_name}</dd></div>
-          <div><dt className="text-slate-500">{tx("Verified")} (Email)</dt><dd className="mt-1 font-medium text-slate-900">{account.email ? `${account.email} · ${account.is_email_verified ? tx("Verified") : tx("Pending")}` : "—"}</dd></div>
-          <div><dt className="text-slate-500">{tx("Verified")} (Mobile)</dt><dd className="mt-1 font-medium text-slate-900">{account.phone_number ? `${account.phone_number} · ${account.is_phone_verified ? tx("Verified") : tx("Pending")}` : "—"}</dd></div>
-          <div><dt className="text-slate-500">{tx("Role")}</dt><dd className="mt-1 font-medium text-slate-900">{account.roles.join(", ")}</dd></div>
-        </dl> : <p className="mt-4 border-t border-slate-100 pt-4 text-xs text-slate-500">{tx("Loading account...")}</p>}
-      </section>
+      <ConfirmationDialog
+        open={Boolean(deleteFieldTarget)}
+        title={tx("Remove Field Parcel?", { hi: "खेत विवरण हटाएं?" })}
+        description={
+          deleteFieldTarget
+            ? txf('Remove "{name}" ({code}) from saved parcels? Existing soil records remain safe.', {
+                name: deleteFieldTarget.field_name,
+                code: deleteFieldTarget.field_code,
+              })
+            : ""
+        }
+        confirmLabel={tx("Remove Parcel", { hi: "खेत हटाएं" })}
+        cancelLabel={tx("Cancel", { hi: "रद्द करें" })}
+        busy={deletingField}
+        onConfirm={() => void handleDeleteField()}
+        onCancel={() => setDeleteFieldTarget(null)}
+      />
 
-      {/* Grid of Diagnostic Panels */}
-      <div className="grid gap-6 md:grid-cols-2">
-        {/* Panel 1: Live System Health & Connectivity */}
-        <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-            <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-              <Server size={18} className="text-emerald-600" />
-              {tx("Live Infrastructure Health")}
-            </h3>
-            {lastCheck && (
-              <span className="text-[11px] text-slate-400">
-                {lastCheck}
-              </span>
-            )}
-          </div>
-
-          {error ? (
-            <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800">
-              <p className="font-bold">{tx("Backend Offline")}</p>
-              <p className="mt-1 text-rose-700">{error}</p>
-            </div>
-          ) : health ? (
-            <div className="mt-4 space-y-3">
-              {/* Backend API */}
-              <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3.5 border border-slate-100">
-                <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-700">
-                  <Activity size={17} className="text-emerald-600" />
-                  <span>{tx("Backend FastAPI")}</span>
-                </div>
-                <span
-                  className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                    health.status === "healthy"
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-rose-100 text-rose-800"
-                  }`}
-                >
-                  {health.status === "healthy" && <CheckCircle2 size={13} />}
-                  {translateTerm(health.status)}
-                </span>
-              </div>
-
-              {/* PostgreSQL */}
-              <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3.5 border border-slate-100">
-                <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-700">
-                  <Database size={17} className="text-teal-600" />
-                  <span>{tx("Database Status")}</span>
-                </div>
-                <span
-                  className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                    health.database === "connected"
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-rose-100 text-rose-800"
-                  }`}
-                >
-                  {health.database === "connected" && <CheckCircle2 size={13} />}
-                  {translateTerm(health.database)}
-                </span>
-              </div>
-
-              {/* Local Storage */}
-              <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3.5 border border-slate-100">
-                <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-700">
-                  <HardDrive size={17} className="text-slate-500" />
-                  <span>{tx("Storage Architecture")}</span>
-                </div>
-                <span
-                  className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                    health.storage === "available"
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-rose-100 text-rose-800"
-                  }`}
-                >
-                  {health.storage === "available" && <CheckCircle2 size={13} />}
-                  {health.storage}
-                </span>
-              </div>
-
-              {/* Alembic Revision Head */}
-              <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3.5 border border-slate-100">
-                <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-700">
-                  <ShieldCheck size={17} className="text-indigo-600" />
-                  <span>Alembic Migration Head</span>
-                </div>
-                <span className="font-mono text-xs font-bold text-slate-700">
-                  {health.migration_head || "31a4d8c29e70"}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="py-8 text-center text-xs text-slate-400">
-              Querying backend endpoints...
-            </div>
-          )}
-        </section>
-
-        {/* Panel 2: Endpoint & Integration Configuration */}
-        <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-            <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-              <Terminal size={18} className="text-teal-600" />
-              {tx("API & Environment Configuration")}
-            </h3>
-            <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-              v1.0.0
-            </span>
-          </div>
-
-          <dl className="mt-4 space-y-3.5 text-xs">
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">API Gateway Endpoint</dt>
-              <dd className="font-mono font-bold text-slate-800">{API_URL}</dd>
-            </div>
-
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">FastAPI Interactive Docs</dt>
-              <dd>
-                <a
-                  href={`${API_URL}/docs`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-bold text-emerald-700 hover:underline flex items-center gap-1"
-                >
-                  <span>Open Swagger UI</span>
-                  <ExternalLink size={12} />
-                </a>
-              </dd>
-            </div>
-
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">ReDoc Documentation</dt>
-              <dd>
-                <a
-                  href={`${API_URL}/redoc`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-bold text-teal-700 hover:underline flex items-center gap-1"
-                >
-                  <span>Open ReDoc</span>
-                  <ExternalLink size={12} />
-                </a>
-              </dd>
-            </div>
-
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">Allowed Image Formats</dt>
-              <dd className="font-semibold text-slate-800">JPEG, JPG, PNG</dd>
-            </div>
-
-            <div className="flex justify-between items-center py-2">
-              <dt className="font-medium text-slate-500">Max Upload Size Limit</dt>
-              <dd className="font-semibold text-slate-800">10 MB (10,485,760 bytes)</dd>
-            </div>
-          </dl>
-        </section>
-
-        {/* Panel 3: Machine Learning & Processing Pipeline */}
-        <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-          <h3 className="font-bold text-slate-900 text-base flex items-center gap-2 border-b border-slate-100 pb-4">
-            <Activity size={18} className="text-amber-600" />
-            {tx("AI Diagnostics Pipeline Specs")}
-          </h3>
-          <dl className="mt-4 space-y-3.5 text-xs">
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">Vision Model Dimension</dt>
-              <dd className="font-mono font-bold text-slate-800">224 x 224 px (RGB)</dd>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">Lanczos Resampling</dt>
-              <dd className="font-semibold text-emerald-700">Enabled (PIL / OpenCV)</dd>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">Soil Health Index (SHI)</dt>
-              <dd className="font-semibold text-slate-800">0 – 100 Multi-Parameter Model</dd>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">{tx("Soil Fertility ML + SHAP")}</dt>
-              <dd className={`font-semibold ${mlStatus?.soil_fertility_classifier?.available ? "text-emerald-700" : "text-amber-700"}`}>
-                {mlStatus?.soil_fertility_classifier
-                  ? mlStatus.soil_fertility_classifier.available
-                    ? `${tx("Trained & Active")} (${mlStatus.soil_fertility_classifier.algorithm} v${mlStatus.soil_fertility_classifier.model_version})`
-                    : mlStatus.soil_fertility_classifier.status
-                  : tx("Checking...")}
-              </dd>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">{tx("NPK ML Classifier")}</dt>
-              <dd className={`font-semibold ${mlStatus?.available ? "text-emerald-700" : "text-amber-700"}`}>
-                {mlStatus ? mlStatus.status : tx("Checking...")}
-              </dd>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">NPK Concentration Regression (LUCAS)</dt>
-              <dd className={`font-semibold ${mlStatus?.npk_regression?.available ? "text-emerald-700" : "text-amber-700"}`}>
-                {mlStatus?.npk_regression
-                  ? mlStatus.npk_regression.available
-                    ? `${tx("Trained & Active")} (${mlStatus.npk_regression.targets?.join(", ") || "N/P/K"})`
-                    : mlStatus.npk_regression.status
-                  : tx("Checking...")}
-              </dd>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">{tx("Soil Fertility Model")}</dt>
-              <dd className="font-mono font-bold text-emerald-700">
-                {mlStatus?.soil_fertility_classifier?.available &&
-                typeof mlStatus.soil_fertility_classifier.test_metrics?.accuracy === "number"
-                  ? `${(mlStatus.soil_fertility_classifier.test_metrics.accuracy * 100).toFixed(1)}% Test Acc (880 SHC)`
-                  : mlStatus?.model_version || tx("Not Trained")}
-              </dd>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">{tx("CNN Vision Classifier")}</dt>
-              <dd className={`font-semibold ${mlStatus?.cnn_soil_classifier?.available ? "text-emerald-700" : "text-amber-700"}`}>
-                {mlStatus?.cnn_soil_classifier
-                  ? mlStatus.cnn_soil_classifier.available
-                    ? `${tx("Trained & Active")} (${mlStatus.cnn_soil_classifier.backbone || "resnet18"} v${mlStatus.cnn_soil_classifier.model_version})`
-                    : mlStatus.cnn_soil_classifier.status
-                  : tx("Checking...")}
-              </dd>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">{tx("Foliar NPK CNN Classifier")}</dt>
-              <dd className={`font-semibold ${mlStatus?.foliar_npk_classifier?.available ? "text-emerald-700" : "text-amber-700"}`}>
-                {mlStatus?.foliar_npk_classifier
-                  ? mlStatus.foliar_npk_classifier.available
-                    ? `${tx("Trained & Active")} (${mlStatus.foliar_npk_classifier.backbone || "resnet18"} v${mlStatus.foliar_npk_classifier.model_version})`
-                    : mlStatus.foliar_npk_classifier.status
-                  : tx("Checking...")}
-              </dd>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <dt className="font-medium text-slate-500">Storage Backend Adapter</dt>
-              <dd className="font-mono font-bold text-slate-800 uppercase">
-                {mlStatus?.storage?.backend || "local"}
-              </dd>
-            </div>
-            <div className="flex justify-between items-center py-2">
-              <dt className="font-medium text-slate-500">Crop Suitability Database</dt>
-              <dd className="font-semibold text-slate-800">10 Major Agricultural Crops</dd>
-            </div>
-          </dl>
-        </section>
-
-        {/* Panel 4: Quick Launch Commands */}
-        <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-          <h3 className="font-bold text-slate-900 text-base flex items-center gap-2 border-b border-slate-100 pb-4">
-            <Terminal size={18} className="text-slate-700" />
-            {tx("Quick Service Startup")}
-          </h3>
-          <div className="mt-4 space-y-3">
-            <div>
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">
-                Start Backend Server (Port 8010)
-              </p>
-              <pre className="mt-1 rounded-xl bg-slate-900 p-3 text-[11px] font-mono text-emerald-400 overflow-x-auto">
-                python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8010
-              </pre>
-            </div>
-
-            <div>
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">
-                Start Frontend Application (Port 3000)
-              </p>
-              <pre className="mt-1 rounded-xl bg-slate-900 p-3 text-[11px] font-mono text-emerald-400 overflow-x-auto">
-                cd frontend; npm run dev
-              </pre>
-            </div>
-          </div>
-        </section>
-      </div>
+      <Toast message={toast?.message ?? null} tone={toast?.tone} onClose={() => setToast(null)} />
     </DashboardLayout>
   );
 }

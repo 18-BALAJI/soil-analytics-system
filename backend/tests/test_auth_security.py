@@ -417,3 +417,109 @@ def test_reregister_updates_unverified_password_and_reset_clears_lockout(monkeyp
         db.commit()
         db.close()
         client.close()
+
+
+def test_google_oauth_providers_and_callback_flow(monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    from backend.app.core.config import settings
+
+    suffix = token_hex(6)
+    gmail = f"farmer-{suffix}@gmail.com"
+    client = TestClient(app)
+    try:
+        # 1. When Google client credentials are missing, /providers reports False and /google/login redirects safely
+        monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "")
+        monkeypatch.setattr(settings, "GOOGLE_CLIENT_SECRET", "")
+        prov = client.get("/api/auth/providers")
+        assert prov.status_code == 200
+        assert prov.json()["google_enabled"] is False
+
+        unconf = client.get("/api/auth/google/login", follow_redirects=False)
+        assert unconf.status_code == 302
+        assert "oauth_error=google_not_configured" in unconf.headers["location"]
+
+        # 2. When configured, /google/login redirects to Google with signed state + cookie
+        monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "test-google-client-id")
+        monkeypatch.setattr(settings, "GOOGLE_CLIENT_SECRET", "test-google-client-secret")
+        prov_on = client.get("/api/auth/providers")
+        assert prov_on.status_code == 200
+        assert prov_on.json()["google_enabled"] is True
+
+        start = client.get("/api/auth/google/login?remember_me=true&next=/analysis", follow_redirects=False)
+        assert start.status_code == 302
+        loc = start.headers["location"]
+        assert loc.startswith("https://accounts.google.com/o/oauth2/v2/auth?")
+        query = parse_qs(urlparse(loc).query)
+        state = query["state"][0]
+        assert query["client_id"][0] == "test-google-client-id"
+        assert client.cookies.get("soil_google_state")
+
+        # 2b. Calling from a mismatched dev host (e.g. 127.0.0.1:3000) normalizes to callback host before setting state cookie
+        mismatch_client = TestClient(app)
+        try:
+            norm = mismatch_client.get(
+                "/api/auth/google/login?next=/dashboard",
+                headers={"x-forwarded-host": "127.0.0.1:3000"},
+                follow_redirects=False,
+            )
+            assert norm.status_code == 302
+            assert norm.headers["location"].startswith("http://localhost:3000/api/auth/google/login?")
+        finally:
+            mismatch_client.close()
+
+        # 3. Tampered state fails cleanly without valid cookie
+        tamper_client = TestClient(app)
+        try:
+            bad_cb = tamper_client.get("/api/auth/google/callback?code=fake&state=tampered", follow_redirects=False)
+            assert bad_cb.status_code == 302
+            assert "oauth_error=google_state_mismatch" in bad_cb.headers["location"]
+        finally:
+            tamper_client.close()
+
+        # 4. Valid Google callback provisions verified user and sets session cookies
+        monkeypatch.setattr(
+            auth_api,
+            "_exchange_google_code",
+            lambda code, redirect_uri: {
+                "email": gmail,
+                "email_verified": True,
+                "name": "Ravi Kumar",
+            },
+        )
+        ok_cb = client.get(
+            f"/api/auth/google/callback?code=valid-code&state={state}",
+            follow_redirects=False,
+        )
+        assert ok_cb.status_code == 302
+        assert "google_complete=1" in ok_cb.headers["location"]
+        assert "next=/analysis" in ok_cb.headers["location"]
+        assert client.cookies.get("soil_access")
+
+        me = client.get("/api/auth/me")
+        assert me.status_code == 200
+        assert me.json()["email"] == gmail
+        assert me.json()["is_email_verified"] is True
+        assert me.json()["full_name"] == "Ravi Kumar"
+
+        # 5. Disabled user cannot bypass admin suspension via Google login
+        db = SessionLocal()
+        u = db.query(User).filter(User.normalized_email == gmail).one()
+        u.is_active = False
+        db.commit()
+        db.close()
+
+        client.cookies.clear()
+        start2 = client.get("/api/auth/google/login", follow_redirects=False)
+        state2 = parse_qs(urlparse(start2.headers["location"]).query)["state"][0]
+        blocked_cb = client.get(
+            f"/api/auth/google/callback?code=valid-code-2&state={state2}",
+            follow_redirects=False,
+        )
+        assert blocked_cb.status_code == 302
+        assert "oauth_error=account_disabled" in blocked_cb.headers["location"]
+    finally:
+        db = SessionLocal()
+        db.query(User).filter(User.normalized_email == gmail).delete(synchronize_session=False)
+        db.commit()
+        db.close()
+        client.close()

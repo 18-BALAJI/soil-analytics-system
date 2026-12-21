@@ -33,8 +33,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = PROJECT_ROOT / "data"
 logger = logging.getLogger(__name__)
 
+_is_prod_locked = settings.APP_ENV.lower() == "production" and not settings.DEBUG
+
 app = FastAPI(
     title="Soil Analytics API",
+    docs_url=None if _is_prod_locked else "/docs",
+    redoc_url=None if _is_prod_locked else "/redoc",
+    openapi_url=None if _is_prod_locked else "/openapi.json",
     description=(
         "Backend API for the AI-Powered Soil Analytics System for nutrient assessment, "
         "soil image processing, and crop advisory.\n\n"

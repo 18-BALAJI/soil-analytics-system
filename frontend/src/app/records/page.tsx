@@ -1,837 +1,912 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import {
-  AlertCircle,
-  CheckCircle2,
+  Calendar,
+  ClipboardList,
+  Download,
+  Edit3,
   Eye,
-  FileSpreadsheet,
+  Filter,
   FlaskConical,
-  Pencil,
-  Plus,
-  RefreshCw,
+  Layers,
   Search,
-  Square,
   Trash2,
-  Volume2,
+  TrendingUp,
   X,
 } from "lucide-react";
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import ChartCard from "../components/ChartCard";
+import ConfirmationDialog from "../components/ConfirmationDialog";
 import DashboardLayout from "../components/DashboardLayout";
+import EmptyState from "../components/EmptyState";
+import ErrorState from "../components/ErrorState";
+import LoadingSkeleton from "../components/LoadingSkeleton";
+import MetricCard from "../components/MetricCard";
+import PageHeader from "../components/PageHeader";
+import SoilReportView from "../components/SoilReportView";
+import StatusBadge, { toneFromStatus } from "../components/StatusBadge";
+import Toast, { ToastTone } from "../components/Toast";
 import {
   FullAssessmentResult,
+  MlPredictionResponse,
   SoilAdvisory,
   SoilRecord,
-  advisoryApi,
+  SoilTrendReport,
   assessmentsApi,
+  mlApi,
   soilRecordsApi,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { playLocalizedAdvisory, stopLocalizedAdvisory } from "../lib/speech";
+import { useTheme } from "../lib/theme";
 
-function RecordsContent() {
-  const { lang, t, tx, translateTerm } = useI18n();
-  const searchParams = useSearchParams();
+function formatShortDate(iso?: string | null) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function phLabel(ph: number): { label: string; tone: "optimal" | "warning" | "deficient"; borderClass: string } {
+  if (ph >= 6.0 && ph <= 7.5) {
+    return { label: "Optimal", tone: "optimal", borderClass: "border-l-4 border-l-[#25A56A]" };
+  }
+  if (ph < 5.0 || ph > 8.5) {
+    return { label: "Needs Action", tone: "deficient", borderClass: "border-l-4 border-l-[#D96B6B]" };
+  }
+  return {
+    label: ph < 6.0 ? "Acidic" : "Alkaline",
+    tone: "warning",
+    borderClass: "border-l-4 border-l-[#D99B38]",
+  };
+}
+
+type SortOption = "newest" | "oldest" | "ph_asc" | "ph_desc" | "nitrogen_desc";
+type PhFilter = "all" | "acidic" | "optimal" | "alkaline";
+type DateRangeFilter = "all" | "7d" | "30d" | "90d";
+
+const PAGE_SIZE = 10;
+
+export default function RecordsPage() {
+  const { lang, tx, txf } = useI18n();
+  const { theme } = useTheme();
+  const isLight = theme === "light";
+  const [mounted, setMounted] = useState(false);
+  const [nowMs, setNowMs] = useState<number | null>(null);
   const [records, setRecords] = useState<SoilRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
-  const [selectedRecord, setSelectedRecord] = useState<SoilRecord | null>(null);
-  const [advisory, setAdvisory] = useState<SoilAdvisory | null>(null);
-  const [fullAssessment, setFullAssessment] = useState<FullAssessmentResult | null>(null);
-  const [loadingAdvisory, setLoadingAdvisory] = useState(false);
-  const [speaking, setSpeaking] = useState(false);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [isEditing, setIsEditing] = useState(false);
-  const [editSuccess, setEditSuccess] = useState(false);
-  const [activeFilter, setActiveFilter] = useState<"all" | "optimal" | "acidic" | "alkaline">("all");
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  // Filters & sorting
+  const [searchQuery, setSearchQuery] = useState("");
+  const [fieldFilter, setFieldFilter] = useState("all");
+  const [phFilter, setPhFilter] = useState<PhFilter>("all");
+  const [dateFilter, setDateFilter] = useState<DateRangeFilter>("all");
+  const [sortBy, setSortBy] = useState<SortOption>("newest");
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  // Field comparison trends
+  const [fieldTrends, setFieldTrends] = useState<SoilTrendReport | null>(null);
+  const [loadingTrends, setLoadingTrends] = useState(false);
+
+  // Report modal & score cache
+  const [selectedRecord, setSelectedRecord] = useState<SoilRecord | null>(null);
+  const [scoreCache, setScoreCache] = useState<Record<number, { shi: number; rating: string }>>({});
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportAdvisory, setReportAdvisory] = useState<SoilAdvisory | null>(null);
+  const [reportMl, setReportMl] = useState<MlPredictionResponse | null>(null);
+  const [reportFull, setReportFull] = useState<FullAssessmentResult | null>(null);
+
+  // Voice playback inside report
+  const [speaking, setSpeaking] = useState(false);
+  const [voiceNote, setVoiceNote] = useState("");
+  const [spokenScript, setSpokenScript] = useState("");
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      stopLocalizedAdvisory(audioRef);
+    };
+  }, []);
+
+  // Edit record modal
+  const [editingRecord, setEditingRecord] = useState<SoilRecord | null>(null);
+  const [editFieldName, setEditFieldName] = useState("");
+  const [editNitrogen, setEditNitrogen] = useState("");
+  const [editPhosphorus, setEditPhosphorus] = useState("");
+  const [editPotassium, setEditPotassium] = useState("");
+  const [editPh, setEditPh] = useState("");
+  const [editOm, setEditOm] = useState("");
+  const [editMoisture, setEditMoisture] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Delete confirmation
+  const [deleteTarget, setDeleteTarget] = useState<SoilRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setMounted(true);
+      setNowMs(Date.now());
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const fetchRecords = useCallback(async (showSpinner = true) => {
+    if (showSpinner) setLoading(true);
     setError("");
     try {
-      const data = await soilRecordsApi.list(search);
+      const data = await soilRecordsApi.list();
       setRecords(data);
-    } catch (cause) {
+    } catch (err) {
       setError(
-        cause instanceof Error ? cause.message : "Unable to load soil records.",
+        err instanceof Error
+          ? err.message
+          : tx("Could not load your past soil reports.", { hi: "पिछली मृदा रिपोर्ट लोड नहीं हो सकी।" }),
       );
     } finally {
       setLoading(false);
     }
-  }, [search]);
+  }, [tx]);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void fetchRecords(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchRecords]);
+
+  const distinctFields = useMemo(() => {
+    const counts = new Map<string, number>();
+    records.forEach((r) => {
+      const name = (r.farm_field || "").trim();
+      if (name) counts.set(name, (counts.get(name) || 0) + 1);
+    });
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [records]);
+
+  const comparableFieldNames = useMemo(
+    () => distinctFields.filter(([, count]) => count >= 2).map(([name]) => name),
+    [distinctFields],
+  );
+
+  const activeComparisonField = useMemo(() => {
+    if (fieldFilter !== "all" && comparableFieldNames.includes(fieldFilter)) return fieldFilter;
+    if (comparableFieldNames.length === 1) return comparableFieldNames[0];
+    return null;
+  }, [fieldFilter, comparableFieldNames]);
+
+  useEffect(() => {
+    if (!activeComparisonField) return;
     let active = true;
     soilRecordsApi
-      .list(search)
-      .then((data) => {
-        if (active) {
-          setRecords(data);
-          setLoading(false);
-        }
+      .trends(activeComparisonField)
+      .then((res) => {
+        if (active) setFieldTrends(res);
       })
-      .catch((cause: unknown) => {
-        if (active) {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Unable to load soil records.",
-          );
-          setLoading(false);
-        }
+      .catch(() => {
+        if (active) setFieldTrends(null);
+      })
+      .finally(() => {
+        if (active) setLoadingTrends(false);
       });
     return () => {
       active = false;
     };
-  }, [search]);
+  }, [activeComparisonField]);
 
-  // Load advisory & full multimodal diagnostics when a record is selected
-  async function openRecordModal(record: SoilRecord) {
-    setSelectedRecord(record);
-    setIsEditing(false);
-    setEditSuccess(false);
-    setFullAssessment(null);
-    setLoadingAdvisory(true);
+  const activeFieldTrends = activeComparisonField ? fieldTrends : null;
+
+  const filteredRecords = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const cutoffMs =
+      nowMs === null
+        ? null
+        : dateFilter === "7d"
+          ? nowMs - 7 * 86400 * 1000
+          : dateFilter === "30d"
+            ? nowMs - 30 * 86400 * 1000
+            : dateFilter === "90d"
+              ? nowMs - 90 * 86400 * 1000
+              : null;
+
+    const list = records.filter((rec) => {
+      if (q) {
+        const matchesCode = rec.sample_code.toLowerCase().includes(q);
+        const matchesField = (rec.farm_field || "").toLowerCase().includes(q);
+        if (!matchesCode && !matchesField) return false;
+      }
+      if (fieldFilter !== "all" && (rec.farm_field || "").trim() !== fieldFilter) return false;
+      if (phFilter === "acidic" && rec.ph >= 6.0) return false;
+      if (phFilter === "optimal" && (rec.ph < 6.0 || rec.ph > 7.5)) return false;
+      if (phFilter === "alkaline" && rec.ph <= 7.5) return false;
+      if (cutoffMs !== null) {
+        const t = new Date(rec.created_at).getTime();
+        if (!Number.isFinite(t) || t < cutoffMs) return false;
+      }
+      return true;
+    });
+
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      if (sortBy === "oldest") {
+        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      }
+      if (sortBy === "ph_asc") return a.ph - b.ph;
+      if (sortBy === "ph_desc") return b.ph - a.ph;
+      if (sortBy === "nitrogen_desc") return b.nitrogen - a.nitrogen;
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
+
+    return sorted;
+  }, [records, searchQuery, fieldFilter, phFilter, dateFilter, sortBy, nowMs]);
+
+  const paginatedRecords = useMemo(
+    () => filteredRecords.slice(0, visibleCount),
+    [filteredRecords, visibleCount],
+  );
+
+  const avgPh = useMemo(() => {
+    if (!records.length) return "—";
+    const total = records.reduce((sum, r) => sum + r.ph, 0);
+    return (total / records.length).toFixed(2);
+  }, [records]);
+
+  const openReport = async (rec: SoilRecord) => {
+    setSelectedRecord(rec);
+    setReportLoading(true);
+    setReportAdvisory(null);
+    setReportMl(null);
+    setReportFull(null);
+    setSpeaking(false);
+    setVoiceNote("");
     try {
-      const [advRes, assessRes] = await Promise.allSettled([
-        soilRecordsApi.advisory(record.id),
-        assessmentsApi.get(record.id),
+      const [advRes, mlRes, fullRes] = await Promise.all([
+        soilRecordsApi.advisory(rec.id),
+        mlApi
+          .predictNutrientDeficiency({
+            nitrogen: rec.nitrogen,
+            phosphorus: rec.phosphorus,
+            potassium: rec.potassium,
+            ph: rec.ph,
+            organic_matter: rec.organic_matter,
+            moisture: rec.moisture,
+          })
+          .catch(() => null),
+        assessmentsApi.get(rec.id).catch(() => null),
       ]);
-      setAdvisory(advRes.status === "fulfilled" ? advRes.value : null);
-      setFullAssessment(assessRes.status === "fulfilled" ? assessRes.value : null);
+      setReportAdvisory(advRes);
+      setReportMl(mlRes);
+      setReportFull(fullRes);
+      setScoreCache((prev) => ({
+        ...prev,
+        [rec.id]: { shi: advRes.overall_shi, rating: advRes.rating },
+      }));
+    } catch {
+      setToast({
+        message: tx("Unable to open this soil report right now.", { hi: "अभी यह रिपोर्ट खुल नहीं सकी।" }),
+        tone: "error",
+      });
+      setSelectedRecord(null);
     } finally {
-      setLoadingAdvisory(false);
+      setReportLoading(false);
     }
-  }
+  };
 
-  async function toggleSpeakRecord() {
+  const handleToggleSpeak = async () => {
     if (!selectedRecord) return;
     if (speaking) {
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
-      audioRef.current?.pause();
+      stopLocalizedAdvisory(audioRef);
       setSpeaking(false);
       return;
     }
     setSpeaking(true);
+    setVoiceNote("");
     try {
-      const res = await advisoryApi.speak({
-        nitrogen: selectedRecord.nitrogen,
-        phosphorus: selectedRecord.phosphorus,
-        potassium: selectedRecord.potassium,
-        ph: selectedRecord.ph,
-        organic_matter: selectedRecord.organic_matter,
-        moisture: selectedRecord.moisture,
+      const result = await playLocalizedAdvisory({
+        measurements: {
+          nitrogen: selectedRecord.nitrogen,
+          phosphorus: selectedRecord.phosphorus,
+          potassium: selectedRecord.potassium,
+          ph: selectedRecord.ph,
+          organic_matter: selectedRecord.organic_matter,
+          moisture: selectedRecord.moisture,
+        },
         language: lang,
+        audioRef,
+        onEnd: () => setSpeaking(false),
       });
-      if (res.audio_base64 && res.mime_type) {
-        const audio = new Audio(`data:${res.mime_type};base64,${res.audio_base64}`);
-        audioRef.current = audio;
-        audio.onended = () => setSpeaking(false);
-        audio.onerror = () => setSpeaking(false);
-        await audio.play();
-        return;
-      }
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(res.text);
-        utter.lang = res.language_code;
-        utter.onend = () => setSpeaking(false);
-        utter.onerror = () => setSpeaking(false);
-        window.speechSynthesis.speak(utter);
-        return;
-      }
-      setSpeaking(false);
+      setSpokenScript(result.text);
+      setVoiceNote(tx(result.noteKey));
     } catch {
       setSpeaking(false);
+      setToast({ message: tx("Voice playback unavailable.", { hi: "आवाज़ उपलब्ध नहीं है।" }), tone: "info" });
     }
-  }
+  };
 
-  // Handle URL query param: e.g. /records?view=4
-  useEffect(() => {
-    const viewId = searchParams.get("view");
-    if (viewId && records.length > 0) {
-      const target = records.find((r) => r.id === Number(viewId));
-      if (target && selectedRecord?.id !== target.id) {
-        void Promise.resolve().then(() => openRecordModal(target));
-      }
-    }
-  }, [searchParams, records, selectedRecord?.id]);
+  const openEditModal = (rec: SoilRecord) => {
+    setEditingRecord(rec);
+    setEditFieldName(rec.farm_field || "");
+    setEditNitrogen(String(rec.nitrogen));
+    setEditPhosphorus(String(rec.phosphorus));
+    setEditPotassium(String(rec.potassium));
+    setEditPh(String(rec.ph));
+    setEditOm(String(rec.organic_matter));
+    setEditMoisture(String(rec.moisture));
+  };
 
-  async function removeRecord(record: SoilRecord) {
-    if (
-      !window.confirm(
-        `Are you sure you want to permanently delete soil record "${record.sample_code}"?`,
-      )
-    )
-      return;
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRecord) return;
+    setSavingEdit(true);
     try {
-      await soilRecordsApi.remove(record.id);
-      if (selectedRecord?.id === record.id) {
-        setSelectedRecord(null);
-      }
-      await refresh();
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Unable to delete the soil record.",
-      );
-    }
-  }
-
-  async function saveEdit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!selectedRecord) return;
-    const form = new FormData(event.currentTarget);
-    try {
-      const updated = await soilRecordsApi.update(selectedRecord.id, {
-        sample_code: String(form.get("sample_code") || selectedRecord.sample_code).trim(),
-        farm_field: String(form.get("farm_field") || "") || null,
-        nitrogen: Number(form.get("nitrogen")),
-        phosphorus: Number(form.get("phosphorus")),
-        potassium: Number(form.get("potassium")),
-        ph: Number(form.get("ph")),
-        organic_matter: Number(form.get("organic_matter")),
-        moisture: Number(form.get("moisture")),
+      const updated = await soilRecordsApi.update(editingRecord.id, {
+        farm_field: editFieldName.trim() || null,
+        nitrogen: Number(editNitrogen),
+        phosphorus: Number(editPhosphorus),
+        potassium: Number(editPotassium),
+        ph: Number(editPh),
+        organic_matter: Number(editOm),
+        moisture: Number(editMoisture),
       });
-      setSelectedRecord(updated);
-      setIsEditing(false);
-      setEditSuccess(true);
-      const adv = await soilRecordsApi.advisory(updated.id);
-      setAdvisory(adv);
-      await refresh();
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Unable to update the soil record.",
-      );
+      setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      setScoreCache((prev) => {
+        const next = { ...prev };
+        delete next[updated.id];
+        return next;
+      });
+      setEditingRecord(null);
+      setToast({
+        message: tx("Report updated successfully.", { hi: "रिपोर्ट अपडेट हो गई।" }),
+        tone: "success",
+      });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : tx("Update failed.", { hi: "अपडेट विफल हुआ।" }),
+        tone: "error",
+      });
+    } finally {
+      setSavingEdit(false);
     }
-  }
+  };
 
-  const filteredRecords = useMemo(() => {
-    return records.filter((r) => {
-      if (activeFilter === "optimal") return r.ph >= 6.0 && r.ph <= 7.5;
-      if (activeFilter === "acidic") return r.ph < 6.0;
-      if (activeFilter === "alkaline") return r.ph > 7.5;
-      return true;
-    });
-  }, [records, activeFilter]);
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await soilRecordsApi.remove(deleteTarget.id);
+      setRecords((prev) => prev.filter((r) => r.id !== deleteTarget.id));
+      if (selectedRecord?.id === deleteTarget.id) setSelectedRecord(null);
+      setDeleteTarget(null);
+      setToast({
+        message: tx("Report removed from history.", { hi: "रिपोर्ट हटाई गई।" }),
+        tone: "success",
+      });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : tx("Failed to remove report.", { hi: "हटाने में समस्या।" }),
+        tone: "error",
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
-    <DashboardLayout>
-      {/* Top Banner & Control Actions */}
-      <div className="mb-8 flex flex-col justify-between gap-4 md:flex-row md:items-center">
-        <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-            <FlaskConical size={12} /> Soil Test Database
-          </span>
-          <h2 className="mt-2 text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
-            Field Test Repository
-          </h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Search, filter, inspect agronomical advisories, and export soil test telemetry.
-          </p>
-        </div>
+    <DashboardLayout title={tx("Past Reports", { hi: "पिछली रिपोर्ट", kn: "ಹಿಂದಿನ ವರದಿಗಳು", ta: "கடந்த அறிக்கைகள்" })}>
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow={tx("Farm History", { hi: "खेत इतिहास" })}
+          title={tx("Past Soil Reports", { hi: "पिछली मृदा रिपोर्ट" })}
+          subtitle={tx("Review saved field checks, compare season trends, and download PDF reports.", {
+            hi: "सहेजे गए खेत परीक्षण देखें, मौसमी बदलाव तुलना करें और PDF डाउनलोड करें।",
+          })}
+          actions={
+            <>
+              <a
+                href={soilRecordsApi.exportCsvUrl()}
+                className="ss-btn-tactile inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#17241C] hover:bg-[#1E2E24] border border-[#29372D] text-[#E8EEE8] text-xs sm:text-sm font-semibold"
+              >
+                <Download className="w-4 h-4 text-[#C5A66A]" />
+                <span>{tx("Export CSV", { hi: "CSV डाउनलोड" })}</span>
+              </a>
+              <Link
+                href="/analysis"
+                className="ss-btn-tactile inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#174B35] hover:bg-[#1E6044] border border-[#25A56A]/40 text-[#E8EEE8] text-xs sm:text-sm font-semibold"
+              >
+                <FlaskConical className="w-4 h-4 text-[#C5A66A]" />
+                <span>{tx("New Soil Check", { hi: "नई मृदा जांच" })}</span>
+              </Link>
+            </>
+          }
+        />
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => void refresh()}
-            disabled={loading}
-            className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all disabled:opacity-50"
-          >
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            <span>{tx("Sync")}</span>
-          </button>
+        {error && <ErrorState message={error} onRetry={() => void fetchRecords()} />}
 
-          <a
-            href={soilRecordsApi.exportCsvUrl()}
-            download
-            className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all"
-          >
-            <FileSpreadsheet size={15} className="text-emerald-600" />
-            <span>{tx("Download CSV")}</span>
-          </a>
-
-          <Link
-            href="/analysis"
-            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-emerald-600/20 hover:from-emerald-700 hover:to-teal-700 transition-all"
-          >
-            <Plus size={16} />
-            <span>{tx("New Assessment")}</span>
-          </Link>
-        </div>
-      </div>
-
-      {error && (
-        <div
-          role="alert"
-          className="mb-6 flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/80 p-4 text-sm text-rose-800"
-        >
-          <AlertCircle size={20} className="text-rose-600 shrink-0 mt-0.5" />
-          <div className="flex-1">
-            <p className="font-bold">Error Notice</p>
-            <p className="mt-0.5 text-rose-700 text-xs">{error}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setError("")}
-            className="text-xs font-bold text-rose-800 underline"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Filter and Search Bar */}
-      <div className="mb-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-        {/* Search input */}
-        <div className="relative w-full sm:max-w-md">
-          <Search
-            size={16}
-            className="absolute left-3.5 top-3.5 text-slate-400"
-          />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={tx("Search by Sample ID or Farm Field...")}
-            className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-4 py-2.5 text-sm font-medium outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 shadow-2xs transition-all"
-          />
-        </div>
-
-        {/* Filter Chips */}
-        <div className="flex items-center gap-1.5 self-start sm:self-auto overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
-          <span className="text-xs font-bold text-slate-400 uppercase tracking-wider mr-1">
-            {tx("Filter:")}
-          </span>
-          {[
-            { id: "all", label: `${tx("All")} (${records.length})` },
-            { id: "optimal", label: tx("Optimal pH") },
-            { id: "acidic", label: tx("Acidic (<6)") },
-            { id: "alkaline", label: tx("Alkaline (>7.5)") },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveFilter(tab.id as typeof activeFilter)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
-                activeFilter === tab.id
-                  ? "bg-emerald-600 text-white shadow-2xs"
-                  : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Main Records Table Card */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden">
         {loading ? (
-          <div className="py-20 text-center">
-            <RefreshCw size={28} className="mx-auto text-emerald-600 animate-spin" />
-            <p className="mt-3 text-sm font-semibold text-slate-700">
-              {tx("Fetching soil records...")}
-            </p>
-          </div>
-        ) : filteredRecords.length === 0 ? (
-          <div className="py-20 text-center">
-            <FlaskConical size={32} className="mx-auto text-slate-300" />
-            <p className="mt-2 text-sm font-bold text-slate-700">
-              {search ? tx("No records match your query") : tx("No Soil Records Stored")}
-            </p>
-            <p className="mt-1 text-xs text-slate-400 max-w-sm mx-auto">
-              {search
-                ? tx("Try clearing the search input or choosing a different filter.")
-                : tx("Create your first soil assessment to begin tracking field health.")}
-            </p>
-            <Link
-              href="/analysis"
-              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
-            >
-              <Plus size={14} />
-              <span>{tx("Create Assessment")}</span>
-            </Link>
-          </div>
+          <LoadingSkeleton variant="cards" />
+        ) : records.length === 0 ? (
+          <EmptyState
+            icon={<ClipboardList className="w-7 h-7" />}
+            title={tx("No past soil reports yet", { hi: "अभी कोई पिछली रिपोर्ट नहीं है" })}
+            description={tx("Complete a soil check to start building your farm's historical report archive.", {
+              hi: "अपने खेत का इतिहास बनाने के लिए पहली मृदा जांच पूरी करें।",
+            })}
+            actionLabel={tx("Check My Soil", { hi: "मृदा जांच शुरू करें" })}
+            actionHref="/analysis"
+          />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50/75 border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="py-3.5 px-6">{tx("Sample ID")}</th>
-                  <th className="py-3.5 px-6">{tx("Farm / Field")}</th>
-                  <th className="py-3.5 px-6">{tx("NPK (mg/kg)")}</th>
-                  <th className="py-3.5 px-6">{tx("pH Status")}</th>
-                  <th className="py-3.5 px-6">{tx("Organic Matter")}</th>
-                  <th className="py-3.5 px-6">{tx("Moisture")}</th>
-                  <th className="py-3.5 px-6">{tx("Recorded Date")}</th>
-                  <th className="py-3.5 px-6 text-right">{tx("Actions")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredRecords.map((record) => {
-                  const isOptimalPh = record.ph >= 6.0 && record.ph <= 7.5;
-                  return (
-                    <tr
-                      key={record.id}
-                      className="hover:bg-slate-50/70 transition-colors"
-                    >
-                      <td className="py-4 px-6 font-bold text-slate-900">
-                        <button
-                          type="button"
-                          onClick={() => openRecordModal(record)}
-                          className="hover:text-emerald-700 hover:underline text-left"
-                        >
-                          {record.sample_code}
-                        </button>
-                      </td>
-                      <td className="py-4 px-6 text-slate-600 font-medium">
-                        {record.farm_field || "—"}
-                      </td>
-                      <td className="py-4 px-6">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold">
-                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-800">
-                            N {record.nitrogen}
-                          </span>
-                          <span className="rounded bg-teal-50 px-1.5 py-0.5 text-teal-800">
-                            P {record.phosphorus}
-                          </span>
-                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">
-                            K {record.potassium}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-4 px-6">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold border ${
-                            isOptimalPh
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              : record.ph < 6.0
-                              ? "bg-amber-50 text-amber-700 border-amber-200"
-                              : "bg-blue-50 text-blue-700 border-blue-200"
-                          }`}
-                        >
-                          {record.ph.toFixed(1)} pH ·{" "}
-                          {isOptimalPh
-                            ? tx("Optimal")
-                            : record.ph < 6.0
-                            ? tx("Acidic")
-                            : tx("Alkaline")}
-                        </span>
-                      </td>
-                      <td className="py-4 px-6 text-slate-700 font-semibold">
-                        {record.organic_matter}%
-                      </td>
-                      <td className="py-4 px-6 text-slate-700 font-semibold">
-                        {record.moisture}%
-                      </td>
-                      <td className="py-4 px-6 text-slate-400 text-xs">
-                        {new Date(record.created_at).toLocaleDateString(lang === "en" ? "en-IN" : lang, {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                        })}
-                      </td>
-                      <td className="py-4 px-6 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openRecordModal(record)}
-                            className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-emerald-700 shadow-2xs"
-                            title={tx("Advisory")}
-                          >
-                            <Eye size={13} />
-                            <span>{tx("Advisory")}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeRecord(record)}
-                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors"
-                            title={`Delete record ${record.sample_code}`}
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
+          <div className="space-y-6">
+            {/* Summary Metrics */}
+            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <MetricCard
+                label={tx("Saved Reports", { hi: "कुल रिपोर्ट" })}
+                value={records.length}
+                unit={tx("tests", { hi: "परीक्षण" })}
+                accent="forest"
+                icon={<ClipboardList className="w-4 h-4" />}
+              />
+              <MetricCard
+                label={tx("Tracked Fields", { hi: "खेत क्षेत्र" })}
+                value={distinctFields.length}
+                unit={tx("fields", { hi: "खेत" })}
+                icon={<Layers className="w-4 h-4" />}
+              />
+              <MetricCard
+                label={tx("Average Soil pH", { hi: "औसत मृदा pH" })}
+                value={avgPh}
+                unit="pH"
+                icon={<TrendingUp className="w-4 h-4" />}
+              />
+              <MetricCard
+                compactValue
+                accent="gold"
+                label={tx("Latest Sample", { hi: "नवीनतम नमूना" })}
+                value={records[0]?.sample_code || "—"}
+                subtext={formatShortDate(records[0]?.created_at)}
+                icon={<Calendar className="w-4 h-4" />}
+              />
+            </section>
+
+            {/* Filters & Sorting */}
+            <section className="ss-card p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C5A66A]">
+                <Filter className="w-3.5 h-3.5" />
+                <span>{tx("Search & Filter Reports", { hi: "रिपोर्ट खोजें और फ़िल्टर करें" })}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <div className="relative lg:col-span-2">
+                  <Search className="w-4 h-4 text-[#7D8C82] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setVisibleCount(PAGE_SIZE);
+                    }}
+                    placeholder={tx("Search by Sample ID or Field Name...", { hi: "नमूना आईडी या खेत नाम खोजें..." })}
+                    className="ss-input pl-9"
+                  />
+                </div>
+
+                <select
+                  aria-label="Filter by farm field"
+                  value={fieldFilter}
+                  onChange={(e) => {
+                    setFieldFilter(e.target.value);
+                    setVisibleCount(PAGE_SIZE);
+                  }}
+                  className="ss-input"
+                >
+                  <option value="all">{tx("All Fields", { hi: "सभी खेत" })}</option>
+                  {distinctFields.map(([name, count]) => (
+                    <option key={name} value={name}>
+                      {name} ({count})
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Filter by soil pH"
+                  value={phFilter}
+                  onChange={(e) => {
+                    setPhFilter(e.target.value as PhFilter);
+                    setVisibleCount(PAGE_SIZE);
+                  }}
+                  className="ss-input"
+                >
+                  <option value="all">{tx("All pH Levels", { hi: "सभी pH स्तर" })}</option>
+                  <option value="acidic">{tx("Acidic (< 6.0 pH)", { hi: "अम्लीय (< 6.0)" })}</option>
+                  <option value="optimal">{tx("Optimal (6.0–7.5 pH)", { hi: "उपयुक्त (6.0–7.5)" })}</option>
+                  <option value="alkaline">{tx("Alkaline (> 7.5 pH)", { hi: "क्षारीय (> 7.5)" })}</option>
+                </select>
+
+                <div className="flex gap-2">
+                  <select
+                    aria-label="Filter by date"
+                    value={dateFilter}
+                    onChange={(e) => {
+                      setDateFilter(e.target.value as DateRangeFilter);
+                      setVisibleCount(PAGE_SIZE);
+                    }}
+                    className="ss-input"
+                  >
+                    <option value="all">{tx("Any Date", { hi: "सभी तिथियाँ" })}</option>
+                    <option value="7d">{tx("Last 7 days", { hi: "पिछले 7 दिन" })}</option>
+                    <option value="30d">{tx("Last 30 days", { hi: "पिछले 30 दिन" })}</option>
+                    <option value="90d">{tx("Last 90 days", { hi: "पिछले 90 दिन" })}</option>
+                  </select>
+                  <select
+                    aria-label="Sort reports"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as SortOption)}
+                    className="ss-input"
+                  >
+                    <option value="newest">{tx("Newest", { hi: "नवीनतम" })}</option>
+                    <option value="oldest">{tx("Oldest", { hi: "पुराने" })}</option>
+                    <option value="ph_asc">{tx("pH Low→High", { hi: "pH कम→अधिक" })}</option>
+                    <option value="ph_desc">{tx("pH High→Low", { hi: "pH अधिक→कम" })}</option>
+                    <option value="nitrogen_desc">{tx("Highest N", { hi: "अधिकतम N" })}</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            {/* Same-Field Historical Comparison Chart */}
+            {activeComparisonField && activeFieldTrends && activeFieldTrends.sample_count >= 2 && (
+              <ChartCard
+                title={txf("Field History · {field}", { field: activeComparisonField })}
+                subtitle={txf("Comparing {count} tests over time.", {
+                  count: activeFieldTrends.sample_count,
                 })}
-              </tbody>
-            </table>
+                scopeTag={loadingTrends ? tx("Refresh") : txf("{count} checks", { count: activeFieldTrends.sample_count })}
+              >
+                {mounted ? (
+                  <div className="h-[260px] w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart
+                        data={activeFieldTrends.series.map((s) => ({
+                          sample: s.sample_code,
+                          nitrogen: s.nitrogen,
+                          phosphorus: s.phosphorus,
+                          potassium: s.potassium,
+                        }))}
+                        margin={{ top: 10, right: 12, left: 0, bottom: 5 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke={isLight ? "#D5E0D8" : "#223026"} />
+                        <XAxis dataKey="sample" tick={{ fill: isLight ? "#52665B" : "#9BA99F", fontSize: 11 }} axisLine={{ stroke: isLight ? "#BACBC0" : "#29372D" }} />
+                        <YAxis unit=" mg/kg" tick={{ fill: isLight ? "#52665B" : "#9BA99F", fontSize: 11 }} axisLine={{ stroke: isLight ? "#BACBC0" : "#29372D" }} width={72} />
+                        <Tooltip
+                          contentStyle={
+                            isLight
+                              ? {
+                                  backgroundColor: "#FFFFFF",
+                                  borderRadius: "10px",
+                                  border: "1px solid #D5E0D8",
+                                  color: "#132119",
+                                  fontSize: "12px",
+                                }
+                              : {
+                                  backgroundColor: "#111B15",
+                                  borderRadius: "10px",
+                                  border: "1px solid #29372D",
+                                  color: "#E8EEE8",
+                                  fontSize: "12px",
+                                }
+                          }
+                          itemStyle={{ color: isLight ? "#132119" : "#E8EEE8" }}
+                          labelStyle={{ color: isLight ? "#8D651C" : "#C5A66A", fontWeight: 600 }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: "12px", color: isLight ? "#52665B" : "#9BA99F" }} />
+                        <Line type="monotone" dataKey="nitrogen" name="Nitrogen (mg/kg)" stroke="#25A56A" strokeWidth={2.5} />
+                        <Line type="monotone" dataKey="phosphorus" name="Phosphorus (mg/kg)" stroke="#C5A66A" strokeWidth={2} />
+                        <Line type="monotone" dataKey="potassium" name="Potassium (mg/kg)" stroke="#6BD49E" strokeWidth={2} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : null}
+              </ChartCard>
+            )}
+
+            {/* Color-Coded Report Cards */}
+            {filteredRecords.length === 0 ? (
+              <div className="ss-card p-8 text-center space-y-2">
+                <p className="text-sm font-semibold text-[#E8EEE8]">
+                  {tx("No reports match your current filters", { hi: "आपके फ़िल्टर से कोई रिपोर्ट नहीं मिली" })}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setFieldFilter("all");
+                    setPhFilter("all");
+                    setDateFilter("all");
+                  }}
+                  className="text-xs font-semibold text-[#C5A66A] hover:underline"
+                >
+                  {tx("Clear all filters", { hi: "सभी फ़िल्टर हटाएं" })}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="text-xs text-[#9BA99F] tabular-nums">
+                  {txf("Showing {shown} of {total} reports", {
+                    shown: paginatedRecords.length,
+                    total: filteredRecords.length,
+                  })}
+                </div>
+
+                <div className="space-y-3">
+                  {paginatedRecords.map((rec) => {
+                    const phBadge = phLabel(rec.ph);
+                    const cached = scoreCache[rec.id];
+                    return (
+                      <article
+                        key={rec.id}
+                        className={`ss-card ss-card-interactive ${phBadge.borderClass} p-4 sm:p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4`}
+                      >
+                        <div className="space-y-2 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              title={rec.sample_code}
+                              className="font-mono text-sm font-semibold text-[#C5A66A] tabular-nums truncate max-w-[220px]"
+                            >
+                              {rec.sample_code}
+                            </span>
+                            {rec.farm_field && (
+                              <span className="text-xs font-semibold text-[#E8EEE8] bg-[#17241C] px-2.5 py-0.5 rounded-full border border-[#29372D]">
+                                {rec.farm_field}
+                              </span>
+                            )}
+                            <StatusBadge label={`pH ${rec.ph} · ${phBadge.label}`} tone={phBadge.tone} />
+                            {cached && (
+                              <StatusBadge
+                                label={`Score ${Math.round(cached.shi)}/100 · ${cached.rating}`}
+                                tone={toneFromStatus(cached.rating)}
+                              />
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-[#9BA99F] tabular-nums">
+                            <span><strong className="text-[#E8EEE8]">N:</strong> {rec.nitrogen} mg/kg</span>
+                            <span><strong className="text-[#E8EEE8]">P:</strong> {rec.phosphorus} mg/kg</span>
+                            <span><strong className="text-[#E8EEE8]">K:</strong> {rec.potassium} mg/kg</span>
+                            <span><strong className="text-[#E8EEE8]">OM:</strong> {rec.organic_matter}%</span>
+                            <span><strong className="text-[#E8EEE8]">Moisture:</strong> {rec.moisture}%</span>
+                            <span><strong className="text-[#E8EEE8]">Date:</strong> {formatShortDate(rec.created_at)}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void openReport(rec)}
+                            title={tx("View Full Soil Plan", { hi: "पूरी रिपोर्ट देखें" })}
+                            className="ss-btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#174B35] hover:bg-[#1E6044] border border-[#25A56A]/40 text-[#E8EEE8] text-xs font-semibold"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-[#C5A66A]" />
+                            <span>{tx("View Plan", { hi: "रिपोर्ट देखें" })}</span>
+                          </button>
+                          <a
+                            href={soilRecordsApi.reportPdfUrl(rec.id)}
+                            title={tx("Download PDF Report", { hi: "PDF डाउनलोड करें" })}
+                            aria-label={`Download PDF report for ${rec.sample_code}`}
+                            className="ss-btn-tactile inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#17241C] hover:bg-[#1E2E24] border border-[#29372D] text-[#E8EEE8] text-xs font-semibold"
+                          >
+                            <Download className="w-3.5 h-3.5 text-[#25A56A]" />
+                            <span>PDF</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(rec)}
+                            title={tx("Edit Lab Values", { hi: "मान संपादित करें" })}
+                            aria-label={`Edit ${rec.sample_code}`}
+                            className="p-2 rounded-lg bg-[#17241C] hover:bg-[#1E2E24] border border-[#29372D] text-[#C7D4C9] hover:text-[#E8EEE8] transition-colors"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(rec)}
+                            title={tx("Delete Report", { hi: "रिपोर्ट हटाएं" })}
+                            aria-label={`Delete ${rec.sample_code}`}
+                            className="p-2 rounded-lg bg-[#17241C] hover:bg-[#2D1416] border border-[#29372D] hover:border-[#5B272A] text-[#E58A8A] transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                {visibleCount < filteredRecords.length && (
+                  <div className="flex justify-center pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+                      className="px-5 py-2.5 rounded-xl bg-[#17241C] hover:bg-[#1E2E24] border border-[#29372D] text-xs font-semibold text-[#C5A66A] transition-colors"
+                    >
+                      {txf("Show More ({count} remaining)", {
+                        count: filteredRecords.length - visibleCount,
+                      })}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
-      </section>
+      </div>
 
-      {/* Record Inspection & AI Advisory Modal Drawer */}
+      {/* Full Soil Report Modal */}
       {selectedRecord && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
-          <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-white shadow-2xl border border-slate-200">
-            {/* Modal Header */}
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-6 py-4">
+        <div
+          className="fixed inset-0 z-50 bg-[#050806]/82 backdrop-blur-sm overflow-y-auto p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Soil Report ${selectedRecord.sample_code}`}
+        >
+          <div className="max-w-5xl mx-auto bg-[#090E0B] rounded-2xl border border-[#29372D] shadow-2xl p-4 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-4 border-b border-[#29372D] pb-3">
               <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                  {tx("Soil Diagnostic Report")}
-                </span>
-                <h3 className="text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
-                  {selectedRecord.sample_code}
-                  {loadingAdvisory && (
-                    <span className="text-xs font-normal text-emerald-600 animate-pulse">
-                      ({tx("Evaluating...")})
-                    </span>
-                  )}
-                </h3>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C5A66A]">SoilSense AI Report</p>
+                <h2 className="text-lg font-semibold text-[#E8EEE8] tabular-nums">{selectedRecord.sample_code}</h2>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void toggleSpeakRecord()}
-                  className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all ${
-                    speaking
-                      ? "bg-rose-600 text-white"
-                      : "border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                  }`}
-                >
-                  {speaking ? <Square size={12} /> : <Volume2 size={13} />}
-                  <span>{speaking ? t("stop_audio") : t("listen_advisory")}</span>
-                </button>
-                <a
-                  href={soilRecordsApi.reportPdfUrl(selectedRecord.id)}
-                  download
-                  className="flex items-center gap-1.5 rounded-xl bg-[#174b35] px-3 py-2 text-xs font-semibold text-white hover:bg-[#103c2a] transition-all"
-                >
-                  <FileSpreadsheet size={13} />
-                  <span>{tx("PDF Report")}</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setIsEditing(!isEditing)}
-                  className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all ${
-                    isEditing
-                      ? "bg-slate-100 text-slate-700"
-                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                  }`}
-                >
-                  <Pencil size={13} />
-                  <span>{isEditing ? tx("Cancel Edit") : tx("Edit Values")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedRecord(null)}
-                  className="rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <X size={18} />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  stopLocalizedAdvisory(audioRef);
+                  setSpeaking(false);
+                  setSpokenScript("");
+                  setVoiceNote("");
+                  setSelectedRecord(null);
+                }}
+                aria-label="Close report"
+                className="w-9 h-9 rounded-lg bg-[#17241C] border border-[#29372D] flex items-center justify-center text-[#E8EEE8] hover:bg-[#1E2E24]"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            <div className="p-6 space-y-6">
-              {editSuccess && (
-                <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-semibold text-emerald-800">
-                  <CheckCircle2 size={16} /> Changes saved successfully!
-                </div>
-              )}
-
-              {/* Edit Mode Form */}
-              {isEditing ? (
-                <form onSubmit={saveEdit} className="space-y-4">
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase">
-                        {tx("Sample ID")}
-                      </label>
-                      <input
-                        name="sample_code"
-                        defaultValue={selectedRecord.sample_code}
-                        required
-                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase">
-                        {tx("Farm / Field")}
-                      </label>
-                      <input
-                        name="farm_field"
-                        defaultValue={selectedRecord.farm_field || ""}
-                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase">
-                        {tx("Nitrogen (N)")} (mg/kg)
-                      </label>
-                      <input
-                        name="nitrogen"
-                        type="number"
-                        step="any"
-                        defaultValue={selectedRecord.nitrogen}
-                        required
-                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase">
-                        {tx("Phosphorus (P)")} (mg/kg)
-                      </label>
-                      <input
-                        name="phosphorus"
-                        type="number"
-                        step="any"
-                        defaultValue={selectedRecord.phosphorus}
-                        required
-                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase">
-                        {tx("Potassium (K)")} (mg/kg)
-                      </label>
-                      <input
-                        name="potassium"
-                        type="number"
-                        step="any"
-                        defaultValue={selectedRecord.potassium}
-                        required
-                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase">
-                        {tx("Soil pH (0 - 14)")}
-                      </label>
-                      <input
-                        name="ph"
-                        type="number"
-                        step="0.1"
-                        defaultValue={selectedRecord.ph}
-                        required
-                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase">
-                        {tx("Organic Matter (%)")}
-                      </label>
-                      <input
-                        name="organic_matter"
-                        type="number"
-                        step="0.1"
-                        defaultValue={selectedRecord.organic_matter}
-                        required
-                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase">
-                        {tx("Moisture Content (%)")}
-                      </label>
-                      <input
-                        name="moisture"
-                        type="number"
-                        step="0.1"
-                        defaultValue={selectedRecord.moisture}
-                        required
-                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                      />
-                    </div>
-                  </div>
-                  <button
-                    type="submit"
-                    className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white hover:bg-emerald-700 shadow-sm"
-                  >
-                    {tx("Save Changes & Re-evaluate")}
-                  </button>
-                </form>
-              ) : (
-                /* Report View Mode */
-                <div className="space-y-6">
-                  {/* Health Index Hero Card */}
-                  {advisory && (
-                    <div className="rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 p-6 text-white shadow-md">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                            {tx("Soil Health Index (SHI)")}
-                          </span>
-                          <div className="mt-1 flex items-baseline gap-2">
-                            <span className="text-4xl font-extrabold">
-                              {advisory.overall_shi}
-                            </span>
-                            <span className="text-slate-400 text-sm">/ 100</span>
-                          </div>
-                        </div>
-                        <span
-                          className={`rounded-full px-3 py-1 text-xs font-extrabold uppercase tracking-wider ${
-                            advisory.rating_color === "emerald"
-                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                              : advisory.rating_color === "teal"
-                              ? "bg-teal-500/20 text-teal-300 border border-teal-500/30"
-                              : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                          }`}
-                        >
-                          {translateTerm(advisory.rating)}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {(fullAssessment?.ml_soil_fertility?.available ||
-                    fullAssessment?.cnn_soil_classification?.available) && (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {fullAssessment?.ml_soil_fertility?.available && (
-                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-xs">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
-                            {tx("ML Soil Fertility Grade")} ({fullAssessment.ml_soil_fertility.algorithm})
-                          </span>
-                          <p className="mt-1 text-sm font-extrabold text-slate-900">
-                            {translateTerm(fullAssessment.ml_soil_fertility.prediction)} (
-                            {Math.round((fullAssessment.ml_soil_fertility.confidence || 0) * 100)}%)
-                          </p>
-                        </div>
-                      )}
-                      {fullAssessment?.cnn_soil_classification?.available && (
-                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 text-xs">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 block">
-                            {tx("PyTorch CNN Physical Soil Grading")} ({fullAssessment.cnn_soil_classification.backbone})
-                          </span>
-                          <p className="mt-1 text-sm font-extrabold text-slate-900">
-                            {translateTerm(fullAssessment.cnn_soil_classification.prediction)} (
-                            {Math.round((fullAssessment.cnn_soil_classification.confidence || 0) * 100)}%)
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Nutrients Breakdown Grid */}
-                  <div>
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-                      {tx("Recorded Parameters & Diagnostic Feedback")}
-                    </h4>
-                    <div className="grid gap-3 sm:grid-cols-3">
-                      {[
-                        {
-                          label: "pH",
-                          val: selectedRecord.ph,
-                          desc: translateTerm(advisory?.parameters.ph.status),
-                        },
-                        {
-                          label: tx("Nitrogen (N)"),
-                          val: `${selectedRecord.nitrogen} mg/kg`,
-                          desc: translateTerm(advisory?.parameters.nitrogen.status),
-                        },
-                        {
-                          label: tx("Phosphorus (P)"),
-                          val: `${selectedRecord.phosphorus} mg/kg`,
-                          desc: translateTerm(advisory?.parameters.phosphorus.status),
-                        },
-                        {
-                          label: tx("Potassium (K)"),
-                          val: `${selectedRecord.potassium} mg/kg`,
-                          desc: translateTerm(advisory?.parameters.potassium.status),
-                        },
-                        {
-                          label: tx("Organic Matter"),
-                          val: `${selectedRecord.organic_matter}%`,
-                          desc: translateTerm(advisory?.parameters.organic_matter.status),
-                        },
-                        {
-                          label: tx("Moisture"),
-                          val: `${selectedRecord.moisture}%`,
-                          desc: translateTerm(advisory?.parameters.moisture.status),
-                        },
-                      ].map((item) => (
-                        <div
-                          key={item.label}
-                          className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5"
-                        >
-                          <span className="text-[11px] font-semibold text-slate-400 block">
-                            {item.label}
-                          </span>
-                          <span className="text-base font-extrabold text-slate-900 block mt-0.5">
-                            {item.val}
-                          </span>
-                          <span className="text-xs font-medium text-emerald-700 mt-1 block">
-                            {item.desc}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Top Crops Recommendation */}
-                  {advisory && advisory.crops.length > 0 && (
-                    <div>
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-                        {tx("AI Recommended Crops")}
-                      </h4>
-                      <div className="space-y-3">
-                        {advisory.crops.slice(0, 4).map((crop) => (
-                          <div
-                            key={crop.id}
-                            className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="font-extrabold text-slate-900 text-sm">
-                                {crop.name}{" "}
-                                <span className="text-xs font-normal text-slate-500">
-                                  ({crop.category})
-                                </span>
-                              </span>
-                              <span
-                                className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                                  crop.suitability_score >= 80
-                                    ? "bg-emerald-100 text-emerald-800"
-                                    : "bg-teal-100 text-teal-800"
-                                }`}
-                              >
-                                {crop.suitability_score}% Match
-                              </span>
-                            </div>
-                            <p className="mt-1 text-xs text-slate-600">
-                              {crop.description}
-                            </p>
-                            <p className="mt-2 text-xs font-medium text-emerald-800 bg-emerald-50/60 p-2 rounded-lg border border-emerald-100">
-                              <span className="font-bold">{tx("Fertilizer Plan")}: </span>
-                              {crop.fertilizer_plan}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            {reportLoading || !reportAdvisory ? (
+              <LoadingSkeleton variant="form" />
+            ) : (
+              <SoilReportView
+                recordId={selectedRecord.id}
+                sampleCode={selectedRecord.sample_code}
+                farmField={selectedRecord.farm_field}
+                advisory={reportAdvisory}
+                mlPrediction={reportMl}
+                fullAssessment={reportFull}
+                measurements={{
+                  nitrogen: selectedRecord.nitrogen,
+                  phosphorus: selectedRecord.phosphorus,
+                  potassium: selectedRecord.potassium,
+                  ph: selectedRecord.ph,
+                  organic_matter: selectedRecord.organic_matter,
+                  moisture: selectedRecord.moisture,
+                }}
+                speaking={speaking}
+                voiceNote={voiceNote}
+                spokenScript={spokenScript}
+                onToggleSpeak={() => void handleToggleSpeak()}
+              />
+            )}
           </div>
         </div>
       )}
-    </DashboardLayout>
-  );
-}
 
-export default function RecordsPage() {
-  const { tx } = useI18n();
-  return (
-    <Suspense
-      fallback={
-        <DashboardLayout>
-          <div className="py-24 text-center">
-            <RefreshCw size={28} className="mx-auto text-emerald-600 animate-spin" />
-            <p className="mt-3 text-sm font-semibold text-slate-600">
-              {tx("Fetching soil records...")}
-            </p>
-          </div>
-        </DashboardLayout>
-      }
-    >
-      <RecordsContent />
-    </Suspense>
+      {/* Edit Record Modal */}
+      {editingRecord && (
+        <div
+          className="fixed inset-0 z-50 bg-[#050806]/80 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Edit ${editingRecord.sample_code}`}
+        >
+          <form onSubmit={(e) => void handleSaveEdit(e)} className="ss-card max-w-lg w-full p-6 space-y-4 border-[#36493B]">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-[#E8EEE8] tabular-nums">
+                {txf("Edit {code}", { code: editingRecord.sample_code })}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingRecord(null)}
+                className="w-8 h-8 rounded-lg hover:bg-[#17241C] flex items-center justify-center text-[#9BA99F] hover:text-[#E8EEE8]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">Field Name</label>
+              <input
+                type="text"
+                value={editFieldName}
+                onChange={(e) => setEditFieldName(e.target.value)}
+                className="ss-input"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">N (mg/kg)</label>
+                <input type="number" step="0.1" min={0} max={2000} required value={editNitrogen} onChange={(e) => setEditNitrogen(e.target.value)} className="ss-input tabular-nums" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">P (mg/kg)</label>
+                <input type="number" step="0.1" min={0} max={2000} required value={editPhosphorus} onChange={(e) => setEditPhosphorus(e.target.value)} className="ss-input tabular-nums" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">K (mg/kg)</label>
+                <input type="number" step="0.1" min={0} max={2000} required value={editPotassium} onChange={(e) => setEditPotassium(e.target.value)} className="ss-input tabular-nums" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">Soil pH</label>
+                <input type="number" step="0.1" min={0} max={14} required value={editPh} onChange={(e) => setEditPh(e.target.value)} className="ss-input tabular-nums" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">OM (%)</label>
+                <input type="number" step="0.1" min={0} max={100} required value={editOm} onChange={(e) => setEditOm(e.target.value)} className="ss-input tabular-nums" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#C7D4C9] mb-1">Moisture (%)</label>
+                <input type="number" step="0.1" min={0} max={100} required value={editMoisture} onChange={(e) => setEditMoisture(e.target.value)} className="ss-input tabular-nums" />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingRecord(null)}
+                className="px-4 py-2 rounded-lg bg-[#17241C] border border-[#29372D] text-xs font-semibold text-[#E8EEE8]"
+              >
+                {tx("Cancel", { hi: "रद्द करें" })}
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="ss-btn-tactile px-4 py-2 rounded-lg bg-[#174B35] hover:bg-[#1E6044] border border-[#25A56A]/40 text-[#E8EEE8] text-xs font-semibold disabled:opacity-60"
+              >
+                {savingEdit ? tx("Saving...", { hi: "सहेज रहा है..." }) : tx("Save Changes", { hi: "परिवर्तन सहेजें" })}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <ConfirmationDialog
+        open={Boolean(deleteTarget)}
+        title={tx("Delete Soil Report?", { hi: "मृदा रिपोर्ट हटाएं?" })}
+        description={
+          deleteTarget
+            ? txf("This will permanently remove sample {code} from your history.", {
+                code: deleteTarget.sample_code,
+              })
+            : ""
+        }
+        confirmLabel={tx("Delete Report", { hi: "रिपोर्ट हटाएं" })}
+        cancelLabel={tx("Cancel", { hi: "रद्द करें" })}
+        busy={deleting}
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      <Toast message={toast?.message ?? null} tone={toast?.tone} onClose={() => setToast(null)} />
+    </DashboardLayout>
   );
 }

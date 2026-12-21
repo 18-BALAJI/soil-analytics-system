@@ -1,43 +1,114 @@
 "use client";
 
 import Link from "next/link";
-import { Leaf, ShieldCheck, Sprout } from "lucide-react";
+import { Leaf, Sprout } from "lucide-react";
 import LanguagePicker from "./LanguagePicker";
+import ThemeToggle from "./ThemeToggle";
 import { useI18n } from "../lib/i18n";
 
 export default function AuthShell({ children }: Readonly<{ children: React.ReactNode }>) {
   const { tx } = useI18n();
   return (
-    <main className="min-h-screen bg-[#f5f7f3] text-[#18251d] lg:grid lg:grid-cols-[1.05fr_.95fr]">
-      <aside className="relative hidden min-h-screen overflow-hidden bg-[#153c2c] px-12 py-10 text-white lg:flex lg:flex-col lg:justify-between xl:px-20">
-        <div className="absolute -right-36 -top-28 h-[32rem] w-[32rem] rounded-full border border-white/10" />
-        <div className="absolute -right-12 -top-4 h-[24rem] w-[24rem] rounded-full border border-white/10" />
-        <div className="absolute -bottom-52 -left-40 h-[35rem] w-[35rem] rounded-full border border-emerald-200/10" />
-        <Link href="/login" className="relative z-10 inline-flex items-center gap-3 text-white">
-          <span className="grid h-11 w-11 place-items-center rounded-xl bg-emerald-400 text-[#153c2c]"><Leaf size={23} /></span>
-          <span className="text-xl font-semibold tracking-tight">SoilSense <span className="text-emerald-300">AI</span></span>
+    <main className="min-h-screen bg-[#090E0B] text-[#E8EEE8] lg:grid lg:grid-cols-[1.08fr_0.92fr]">
+      {/* Desktop Visual Storytelling Panel */}
+      <aside className="ss-hero-banner relative hidden min-h-screen overflow-hidden bg-[#0B1510] px-12 py-12 text-[#E8EEE8] border-r border-[#29372D] lg:flex lg:flex-col lg:justify-between xl:px-16">
+        {/* Background Farmland Photography */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/visuals/hero-farmland.jpg"
+          alt="Terraced green agricultural farmland at sunrise"
+          className="absolute inset-0 h-full w-full object-cover opacity-45"
+        />
+        <div className="ss-hero-overlay absolute inset-0 bg-gradient-to-br from-[#090E0B]/92 via-[#111B15]/82 to-[#174B35]/65" />
+
+        <Link href="/login" className="relative z-10 inline-flex items-center gap-3 text-[#E8EEE8]">
+          <span className="grid h-11 w-11 place-items-center rounded-xl bg-[#174B35] border border-[#25A56A]/40 text-[#C5A66A] shadow-md">
+            <Leaf size={22} />
+          </span>
+          <span className="text-xl font-semibold tracking-tight">SoilSense AI</span>
         </Link>
-        <div className="relative z-10 max-w-xl py-16">
-          <span className="mb-6 inline-flex items-center gap-2 rounded-full border border-emerald-100/20 bg-white/5 px-3 py-1.5 text-xs font-medium text-emerald-100"><Sprout size={14} /> {tx("Soil Intelligence Platform")}</span>
-          <h1 className="text-4xl font-semibold leading-[1.12] tracking-tight xl:text-5xl">{tx("Executive Soil Intelligence")}</h1>
-          <p className="mt-6 max-w-lg text-base leading-7 text-emerald-50/75">{tx("Sign in to manage soil tests, images, and recommendations.")}</p>
-          <div className="mt-10 flex items-center gap-3 text-sm text-emerald-50/80"><ShieldCheck size={18} className="text-emerald-300" /> {tx("Your credentials are protected")}</div>
+
+        <div className="relative z-10 max-w-lg space-y-6">
+          <div className="inline-flex items-center gap-2 rounded-full bg-[#111B15]/85 backdrop-blur-md border border-[#C5A66A]/35 px-4 py-1.5 text-xs font-semibold text-[#C5A66A]">
+            <Sprout size={14} className="text-[#25A56A]" />
+            <span>{tx("Smart Soil & Crop Care")}</span>
+          </div>
+
+          <h1 className="text-4xl xl:text-5xl font-semibold leading-[1.1] tracking-tight text-[#E8EEE8]">
+            {tx("Grow smarter. Farm better.")}
+          </h1>
+
+          <p className="text-base leading-relaxed text-[#C7D4C9]">
+            {tx("Check soil nutrients, match the right crops for your field, and keep all your farm soil reports in one simple place.")}
+          </p>
+
+          {/* Compact Visual Highlights */}
+          <div className="grid grid-cols-3 gap-3 pt-2">
+            {[
+              { title: tx("Soil Score"), sub: tx("Instant 0–100 gauge") },
+              { title: tx("Crop Match"), sub: tx("Tailored guidance") },
+              { title: tx("Photo Check"), sub: tx("Snap & inspect soil") },
+            ].map((item) => (
+              <div
+                key={item.title}
+                className="rounded-xl bg-[#111B15]/85 backdrop-blur-md p-4 border border-[#29372D]"
+              >
+                <p className="text-xs font-semibold text-[#C5A66A]">{item.title}</p>
+                <p className="mt-1 text-[11px] text-[#9BA99F]">{item.sub}</p>
+              </div>
+            ))}
+          </div>
         </div>
-        <p className="relative z-10 text-xs text-emerald-50/50">© {new Date().getFullYear()} SoilSense AI · {tx("Soil Intelligence Platform")}</p>
+
+        <p className="relative z-10 text-xs text-[#7D8C82]">
+          © 2026 SoilSense AI
+        </p>
       </aside>
-      <section className="flex min-h-screen items-center justify-center px-5 py-10 sm:px-8">
-        <div className="w-full max-w-[440px]">
-          <div className="mb-6 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 lg:hidden">
-              <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#153c2c] text-white"><Leaf size={21} /></span>
-              <span className="text-lg font-semibold">SoilSense <span className="text-emerald-700">AI</span></span>
-            </div>
-            <div className="ml-auto">
+
+      {/* Mobile Immersive Header + Form Area */}
+      <section className="flex min-h-screen flex-col lg:justify-center lg:px-8 lg:py-10 bg-[#090E0B]">
+        {/* Mobile Photographic Backdrop Header */}
+        <div className="ss-hero-banner relative overflow-hidden bg-[#0B1510] px-5 pt-6 pb-14 text-[#E8EEE8] border-b border-[#29372D] lg:hidden">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/visuals/hero-farmland.jpg"
+            alt="Farmland sunrise"
+            className="absolute inset-0 h-full w-full object-cover opacity-40"
+          />
+          <div className="ss-hero-overlay absolute inset-0 bg-gradient-to-b from-[#090E0B]/88 via-[#111B15]/82 to-[#090E0B]/95" />
+
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <Link href="/login" className="flex items-center gap-2.5">
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#174B35] border border-[#25A56A]/40 text-[#C5A66A]">
+                <Leaf size={20} />
+              </span>
+              <span className="text-lg font-semibold tracking-tight text-[#E8EEE8]">
+                SoilSense AI
+              </span>
+            </Link>
+            <div className="flex items-center gap-2">
+              <ThemeToggle />
               <LanguagePicker />
             </div>
           </div>
+
+          <div className="relative z-10 mt-6">
+            <h1 className="text-2xl font-semibold tracking-tight">
+              {tx("Grow smarter. Farm better.")}
+            </h1>
+            <p className="mt-1 text-xs text-[#9BA99F]">
+              {tx("Your soil intelligence companion")}
+            </p>
+          </div>
+        </div>
+
+        {/* Desktop Theme & Language Row */}
+        <div className="mx-auto w-full max-w-[440px] -mt-7 px-4 pb-10 sm:px-6 lg:mt-0 lg:px-0 lg:pb-0 relative z-20">
+          <div className="mb-5 hidden lg:flex items-center justify-end gap-2">
+            <ThemeToggle />
+            <LanguagePicker />
+          </div>
           {children}
-          <p className="mt-8 text-center text-xs text-slate-400">{tx("Secure access")} · {tx("Your credentials are protected")}</p>
         </div>
       </section>
     </main>

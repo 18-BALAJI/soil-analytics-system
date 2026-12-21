@@ -368,7 +368,13 @@ def test_multilingual_advisory_speak_all_16_languages():
         assert res.status_code == 200
         body = res.json()
         assert body["language_code"] == bcp47
+        assert isinstance(body["voice_lang_candidates"], list)
+        assert len(body["voice_lang_candidates"]) >= 1
         assert len(body["text"]) > 25
+        if lang != "en":
+            # Ensure localized crops & ratings replace raw English placeholders
+            assert "Excellent / High Fertility" not in body["text"]
+            assert "Maize (Corn)" not in body["text"]
 
     assert client.post("/api/assessments/image-screen").status_code == 401
 

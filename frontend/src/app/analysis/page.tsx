@@ -1,93 +1,68 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
-  AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Camera,
-  Check,
   CheckCircle2,
-  Cpu,
-  Download,
-  FileText,
+  ChevronDown,
+  ClipboardPaste,
   FlaskConical,
-  HelpCircle,
+  Info,
   Leaf,
-  Save,
-  Scale,
+  Microscope,
+  RotateCcw,
   Sparkles,
-  Square,
-  UploadCloud,
-  Volume2,
-  X,
+  Sprout,
+  Sun,
 } from "lucide-react";
+import CameraPanel from "../components/CameraPanel";
 import DashboardLayout from "../components/DashboardLayout";
-import CameraCapture from "../components/CameraCapture";
+import ErrorState from "../components/ErrorState";
+import ImageViewer, { ImageStageItem } from "../components/ImageViewer";
+import LoadingSkeleton from "../components/LoadingSkeleton";
+import PageHeader from "../components/PageHeader";
+import SoilReportView from "../components/SoilReportView";
+import StatusBadge from "../components/StatusBadge";
+import StepProgress, { StepItem } from "../components/StepProgress";
+import Toast, { ToastTone } from "../components/Toast";
+import UploadPanel from "../components/UploadPanel";
 import {
   FullAssessmentResult,
   ImageScreenResult,
-  MlExplanationResponse,
-  MlModelStatus,
   MlPredictionResponse,
   SoilAdvisory,
-  advisoryApi,
+  SoilField,
+  SoilRecord,
   assessmentsApi,
+  fieldsApi,
   mlApi,
   soilImagesApi,
   soilRecordsApi,
 } from "../lib/api";
-import { LANGUAGE_NAMES, useI18n } from "../lib/i18n";
+import { useI18n } from "../lib/i18n";
 import { parseSoilHealthCardText } from "../lib/shcParser";
+import { playLocalizedAdvisory, stopLocalizedAdvisory } from "../lib/speech";
 
-const presets = [
-  {
-    name: "Balanced Alluvial Loam",
-    desc: "Optimal agricultural baseline",
-    values: {
-      sample_code: "ALLUV-01",
-      farm_field: "North Valley Field #4",
-      nitrogen: "140",
-      phosphorus: "45",
-      potassium: "110",
-      ph: "6.8",
-      organic_matter: "3.5",
-      moisture: "24",
-    },
-  },
-  {
-    name: "Acidic Red Laterite",
-    desc: "Low pH, requires lime & P",
-    values: {
-      sample_code: "RED-LATER-02",
-      farm_field: "Hillside Terrace B",
-      nitrogen: "65",
-      phosphorus: "16",
-      potassium: "55",
-      ph: "5.1",
-      organic_matter: "1.2",
-      moisture: "15",
-    },
-  },
-  {
-    name: "Alkaline Black Vertisol",
-    desc: "High K & clay, needs gypsum",
-    values: {
-      sample_code: "VERT-BLK-03",
-      farm_field: "Southern Cotton Block",
-      nitrogen: "95",
-      phosphorus: "32",
-      potassium: "190",
-      ph: "8.3",
-      organic_matter: "2.1",
-      moisture: "32",
-    },
-  },
-];
+interface FormState {
+  sample_code: string;
+  farm_field: string;
+  field_id: string;
+  nitrogen: string;
+  phosphorus: string;
+  potassium: string;
+  ph: string;
+  organic_matter: string;
+  moisture: string;
+}
 
-const initialValues = {
+const INITIAL_FORM: FormState = {
   sample_code: "",
   farm_field: "",
+  field_id: "",
   nitrogen: "",
   phosphorus: "",
   potassium: "",
@@ -96,165 +71,182 @@ const initialValues = {
   moisture: "",
 };
 
-function generatePresetCode(base: string): string {
-  return `${base}-${Math.floor(100 + Math.random() * 900)}`;
-}
+const QUICK_FILL_EXAMPLES = [
+  {
+    id: "loam",
+    label: "Healthy Loam Sample",
+    values: {
+      nitrogen: "135",
+      phosphorus: "48",
+      potassium: "110",
+      ph: "6.8",
+      organic_matter: "3.4",
+      moisture: "24",
+    },
+  },
+  {
+    id: "acidic",
+    label: "Low-pH Acidic Plot",
+    values: {
+      nitrogen: "72",
+      phosphorus: "22",
+      potassium: "65",
+      ph: "5.2",
+      organic_matter: "1.9",
+      moisture: "28",
+    },
+  },
+  {
+    id: "sandy",
+    label: "Dry Sandy Field",
+    values: {
+      nitrogen: "58",
+      phosphorus: "19",
+      potassium: "48",
+      ph: "7.6",
+      organic_matter: "1.1",
+      moisture: "12",
+    },
+  },
+];
 
-export default function AnalysisPage() {
-  const [values, setValues] = useState(initialValues);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState("");
-  const [progress, setProgress] = useState(0);
-  const [cameraOpen, setCameraOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState("");
-  const [successRecordId, setSuccessRecordId] = useState<number | null>(null);
-  const [savedFusion, setSavedFusion] = useState<FullAssessmentResult | null>(null);
-  const [diagnosticMode, setDiagnosticMode] = useState<"full" | "photo_only">("full");
+function AnalysisWorkspace() {
+  const searchParams = useSearchParams();
+  const { lang, tx, txf, translateTerm } = useI18n();
+
+  const [mode, setMode] = useState<"lab" | "photo">(() =>
+    searchParams.get("tab") === "photo" ? "photo" : "lab",
+  );
+  const [step, setStep] = useState<number>(0);
+
+  const [form, setForm] = useState<FormState>(INITIAL_FORM);
+  const [fields, setFields] = useState<SoilField[]>([]);
   const [shcOpen, setShcOpen] = useState(false);
   const [shcText, setShcText] = useState("");
-  const [shcNotice, setShcNotice] = useState("");
-  const [screeningPhoto, setScreeningPhoto] = useState(false);
-  const [photoScreenTarget, setPhotoScreenTarget] = useState<"soil" | "foliar">("soil");
-  const [photoScreenResult, setPhotoScreenResult] = useState<ImageScreenResult | null>(null);
+  const [shcSummary, setShcSummary] = useState<string | null>(null);
 
-  // Live AI diagnostic preview state (Rule-based vs ML Classifier kept strictly separate)
-  const { lang, t, tx, translateTerm } = useI18n();
-  const [liveAdvisory, setLiveAdvisory] = useState<SoilAdvisory | null>(null);
-  const [mlStatus, setMlStatus] = useState<MlModelStatus | null>(null);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [savedRecord, setSavedRecord] = useState<SoilRecord | null>(null);
+  const [advisory, setAdvisory] = useState<SoilAdvisory | null>(null);
   const [mlPrediction, setMlPrediction] = useState<MlPredictionResponse | null>(null);
-  const [mlExplanation, setMlExplanation] = useState<MlExplanationResponse | null>(null);
-  const [cropSeasonFilter, setCropSeasonFilter] = useState<"all" | "kharif" | "rabi" | "year-round">("all");
-  const [evaluating, setEvaluating] = useState(false);
+  const [fullAssessment, setFullAssessment] = useState<FullAssessmentResult | null>(null);
+
+  // Photo-only screening state
+  const [screenTarget, setScreenTarget] = useState<"soil" | "foliar">("soil");
+  const [screenFile, setScreenFile] = useState<File | null>(null);
+  const [screenPreviewUrl, setScreenPreviewUrl] = useState<string | null>(null);
+  const [screenCameraOpen, setScreenCameraOpen] = useState(false);
+  const [screening, setScreening] = useState(false);
+  const [screenResult, setScreenResult] = useState<ImageScreenResult | null>(null);
+
+  // Voice synthesis state
   const [speaking, setSpeaking] = useState(false);
   const [voiceNote, setVoiceNote] = useState("");
+  const [spokenScript, setSpokenScript] = useState("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const mobileCameraInputRef = useRef<HTMLInputElement>(null);
-
   useEffect(() => {
-    let active = true;
-    mlApi.status()
-      .then((res) => {
-        if (active) setMlStatus(res);
-      })
-      .catch(() => {
-        if (active) setMlStatus(null);
-      });
     return () => {
-      active = false;
+      stopLocalizedAdvisory(audioRef);
     };
   }, []);
 
-  // Revoke object URL on unmount or file change
+  const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
+
+  useEffect(() => {
+    fieldsApi
+      .list()
+      .then((res) => setFields(res))
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     return () => {
-      if (preview) URL.revokeObjectURL(preview);
+      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
     };
-  }, [preview]);
+  }, [photoPreviewUrl]);
 
-  // Debounced live evaluation whenever numeric inputs change
   useEffect(() => {
-    const n = parseFloat(values.nitrogen);
-    const p = parseFloat(values.phosphorus);
-    const k = parseFloat(values.potassium);
-    const ph = parseFloat(values.ph);
-    const om = parseFloat(values.organic_matter);
-    const m = parseFloat(values.moisture);
+    return () => {
+      if (screenPreviewUrl) URL.revokeObjectURL(screenPreviewUrl);
+    };
+  }, [screenPreviewUrl]);
 
-    if (
-      !isNaN(n) &&
-      !isNaN(p) &&
-      !isNaN(k) &&
-      !isNaN(ph) &&
-      !isNaN(om) &&
-      !isNaN(m) &&
-      ph >= 0 &&
-      ph <= 14 &&
-      om >= 0 &&
-      m >= 0
-    ) {
-      const timer = setTimeout(() => {
-        setEvaluating(true);
-        Promise.allSettled([
-          soilRecordsApi.evaluate({
-            sample_code: values.sample_code || "PREVIEW",
-            farm_field: values.farm_field || null,
-            nitrogen: n,
-            phosphorus: p,
-            potassium: k,
-            ph: ph,
-            organic_matter: om,
-            moisture: m,
-          }),
-          mlApi.predictNutrientDeficiency({
-            nitrogen: n,
-            phosphorus: p,
-            potassium: k,
-            ph: ph,
-            organic_matter: om,
-            moisture: m,
-          }),
-          mlApi.explain({
-            nitrogen: n,
-            phosphorus: p,
-            potassium: k,
-            ph: ph,
-            organic_matter: om,
-            moisture: m,
-          }),
-        ])
-          .then(([ruleRes, mlRes, expRes]) => {
-            if (ruleRes.status === "fulfilled") setLiveAdvisory(ruleRes.value);
-            if (mlRes.status === "fulfilled") setMlPrediction(mlRes.value);
-            if (expRes.status === "fulfilled") setMlExplanation(expRes.value);
-          })
-          .finally(() => {
-            setEvaluating(false);
-          });
-      }, 400);
+  const generateSampleCode = () => {
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(
+      now.getDate(),
+    ).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
+    setForm((prev) => ({ ...prev, sample_code: `SMPL-${stamp}` }));
+  };
 
-      return () => clearTimeout(timer);
-    } else {
-      const clearTimer = setTimeout(() => {
-        setLiveAdvisory(null);
-        setMlPrediction(null);
-        setMlExplanation(null);
-      }, 0);
-      return () => clearTimeout(clearTimer);
-    }
-  }, [values]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setForm((prev) => {
+        if (prev.sample_code) return prev;
+        const now = new Date();
+        const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(
+          now.getDate(),
+        ).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
+        return { ...prev, sample_code: `SMPL-${stamp}` };
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
-  function handleFileSelection(selected?: File) {
-    if (!selected) return;
-    setMessage("");
-    setPhotoScreenResult(null);
-    if (!["image/jpeg", "image/png"].includes(selected.type)) {
-      setMessage("Please select a JPEG or PNG image.");
+  const steps: StepItem[] = useMemo(
+    () => [
+      {
+        id: "field",
+        title: tx("Field Info", { hi: "खेत जानकारी", kn: "ಕ್ಷೇತ್ರ ಮಾಹಿತಿ", ta: "நில விவரம்" }),
+        subtitle: tx("Sample & plot", { hi: "नमूना और खेत" }),
+      },
+      {
+        id: "measurements",
+        title: tx("Soil Values", { hi: "मिट्टी के मान", kn: "ಮಣ್ಣಿನ ಮೌಲ್ಯಗಳು", ta: "மண் அளவுகள்" }),
+        subtitle: tx("Lab numbers", { hi: "लैब रिपोर्ट मान" }),
+      },
+      {
+        id: "photo",
+        title: tx("Soil Photo", { hi: "मिट्टी फ़ोटो", kn: "ಮಣ್ಣಿನ ಚಿತ್ರ", ta: "மண் படம்" }),
+        subtitle: tx("Optional + review", { hi: "वैकल्पिक फ़ोटो" }),
+      },
+      {
+        id: "results",
+        title: tx("Your Plan", { hi: "आपकी योजना", kn: "ನಿಮ್ಮ ಯೋಜನೆ", ta: "உங்கள் திட்டம்" }),
+        subtitle: tx("Actions & crops", { hi: "उर्वरक व फसलें" }),
+      },
+    ],
+    [tx],
+  );
+
+  const handleParseShc = () => {
+    if (!shcText.trim()) {
+      setToast({
+        message: tx("Paste text from a Soil Health Card first.", { hi: "पहले मृदा स्वास्थ्य कार्ड का टेक्स्ट पेस्ट करें।" }),
+        tone: "info",
+      });
       return;
     }
-    if (selected.size > 10 * 1024 * 1024) {
-      setMessage("Image size must not exceed 10 MB.");
-      return;
-    }
-    if (preview) URL.revokeObjectURL(preview);
-    setFile(selected);
-    setPreview(URL.createObjectURL(selected));
-    setCameraOpen(false);
-  }
-
-  function applySoilCardText(raw: string) {
-    const parsed = parseSoilHealthCardText(raw);
+    const parsed = parseSoilHealthCardText(shcText);
     if (parsed.extractedFields.length === 0) {
-      setMessage("Could not recognize soil metrics in that text. Check labels like Sample ID, N, P, K, pH, OC/OM, and Moisture.");
+      setToast({
+        message: tx("Could not detect recognized Soil Health Card fields in that text.", {
+          hi: "टेक्स्ट में मान्य मृदा कार्ड फ़ील्ड नहीं मिले।",
+        }),
+        tone: "error",
+      });
       return;
     }
-    setValues((prev) => ({
+    setForm((prev) => ({
       ...prev,
-      sample_code: parsed.sample_code ?? (prev.sample_code || generatePresetCode("SHC")),
-      farm_field: parsed.farm_field ?? prev.farm_field,
+      sample_code: parsed.sample_code || prev.sample_code,
+      farm_field: parsed.farm_field || prev.farm_field,
       nitrogen: parsed.nitrogen ?? prev.nitrogen,
       phosphorus: parsed.phosphorus ?? prev.phosphorus,
       potassium: parsed.potassium ?? prev.potassium,
@@ -262,1663 +254,1202 @@ export default function AnalysisPage() {
       organic_matter: parsed.organic_matter ?? prev.organic_matter,
       moisture: parsed.moisture ?? prev.moisture,
     }));
-    const convSuffix = parsed.conversionsApplied.length > 0 ? ` (${parsed.conversionsApplied.join("; ")})` : "";
-    setShcNotice(`Auto-filled ${parsed.extractedFields.join(", ")}${convSuffix}.`);
-    setErrors({});
-    setMessage("");
-    setShcOpen(false);
-  }
+    const conv =
+      parsed.conversionsApplied.length > 0
+        ? ` (${parsed.conversionsApplied.join("; ")})`
+        : "";
+    setShcSummary(`Imported: ${parsed.extractedFields.join(", ")}${conv}`);
+    setToast({
+      message: txf("Imported {count} fields cleanly.", { count: parsed.extractedFields.length }),
+      tone: "success",
+    });
+  };
 
-  async function runPhotoOnlyScreening() {
-    if (!file) {
-      setMessage(
-        photoScreenTarget === "foliar"
-          ? "Please capture or upload a JPEG/PNG crop leaf photo first."
-          : "Please capture or upload a JPEG/PNG soil photo first.",
-      );
+  const handleFieldSelection = (fieldIdStr: string) => {
+    const matched = fields.find((f) => String(f.id) === fieldIdStr);
+    setForm((prev) => ({
+      ...prev,
+      field_id: fieldIdStr,
+      farm_field: matched ? matched.field_name : prev.farm_field,
+    }));
+  };
+
+  const handleSelectPhoto = (file: File) => {
+    if (!["image/jpeg", "image/png"].includes(file.type)) {
+      setToast({ message: tx("Please upload a JPEG or PNG image.", { hi: "कृपया JPEG या PNG फ़ोटो चुनें।" }), tone: "error" });
       return;
     }
-    setScreeningPhoto(true);
-    setMessage("");
-    setPhotoScreenResult(null);
+    if (file.size > 10 * 1024 * 1024) {
+      setToast({ message: tx("Image must be 10 MB or smaller.", { hi: "फ़ोटो का आकार 10 MB से कम होना चाहिए।" }), tone: "error" });
+      return;
+    }
+    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+    setPhotoFile(file);
+    setPhotoPreviewUrl(URL.createObjectURL(file));
+    setCameraOpen(false);
+  };
+
+  const handleRemovePhoto = () => {
+    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+    setPhotoFile(null);
+    setPhotoPreviewUrl(null);
+  };
+
+  const handleSelectScreenFile = (file: File) => {
+    if (!["image/jpeg", "image/png"].includes(file.type)) {
+      setToast({ message: tx("Please upload a JPEG or PNG image.", { hi: "कृपया JPEG या PNG फ़ोटो चुनें।" }), tone: "error" });
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setToast({ message: tx("Image must be 10 MB or smaller.", { hi: "फ़ोटो का आकार 10 MB से कम होना चाहिए।" }), tone: "error" });
+      return;
+    }
+    if (screenPreviewUrl) URL.revokeObjectURL(screenPreviewUrl);
+    setScreenFile(file);
+    setScreenPreviewUrl(URL.createObjectURL(file));
+    setScreenCameraOpen(false);
+    setScreenResult(null);
+  };
+
+  const validateStepOne = (): boolean => {
+    if (!form.sample_code.trim() || form.sample_code.trim().length < 2) {
+      setErrorMsg(tx("Please enter a Sample ID (at least 2 characters).", {
+        hi: "कृपया कम से कम 2 अक्षरों का नमूना आईडी दर्ज करें।",
+      }));
+      return false;
+    }
+    setErrorMsg("");
+    return true;
+  };
+
+  const parsedNumbers = useMemo(() => {
+    const n = Number(form.nitrogen);
+    const p = Number(form.phosphorus);
+    const k = Number(form.potassium);
+    const ph = Number(form.ph);
+    const om = Number(form.organic_matter);
+    const moisture = Number(form.moisture);
+    return { n, p, k, ph, om, moisture };
+  }, [form]);
+
+  const validateStepTwo = (): boolean => {
+    const { n, p, k, ph, om, moisture } = parsedNumbers;
+    if (
+      !form.nitrogen.trim() ||
+      !form.phosphorus.trim() ||
+      !form.potassium.trim() ||
+      !form.ph.trim() ||
+      !form.organic_matter.trim() ||
+      !form.moisture.trim()
+    ) {
+      setErrorMsg(tx("Please fill in all six soil measurements before continuing.", {
+        hi: "आगे बढ़ने से पहले कृपया सभी छह मिट्टी के मान दर्ज करें।",
+      }));
+      return false;
+    }
+    if ([n, p, k].some((v) => !Number.isFinite(v) || v < 0 || v > 2000)) {
+      setErrorMsg(tx("Nitrogen, Phosphorus, and Potassium must be between 0 and 2000 mg/kg.", {
+        hi: "नाइट्रोजन, फॉस्फोरस और पोटाश 0 से 2000 mg/kg के बीच होना चाहिए।",
+      }));
+      return false;
+    }
+    if (!Number.isFinite(ph) || ph < 0 || ph > 14) {
+      setErrorMsg(tx("Soil pH must be between 0 and 14.", { hi: "मृदा pH 0 से 14 के बीच होना चाहिए।" }));
+      return false;
+    }
+    if ([om, moisture].some((v) => !Number.isFinite(v) || v < 0 || v > 100)) {
+      setErrorMsg(tx("Organic matter and moisture must be percentages between 0 and 100%.", {
+        hi: "जैविक पदार्थ और नमी 0 से 100% के बीच होनी चाहिए।",
+      }));
+      return false;
+    }
+    setErrorMsg("");
+    return true;
+  };
+
+  const handleSubmitAssessment = async () => {
+    if (!validateStepOne() || !validateStepTwo()) return;
+    setSubmitting(true);
+    setErrorMsg("");
     try {
-      const res = await assessmentsApi.screenImage(file, photoScreenTarget);
-      setPhotoScreenResult(res);
-    } catch (cause) {
-      setMessage(
-        cause instanceof Error ? cause.message : "Photo-only screening failed.",
+      const { n, p, k, ph, om, moisture } = parsedNumbers;
+      const payload = {
+        sample_code: form.sample_code.trim().toUpperCase(),
+        farm_field: form.farm_field.trim() || null,
+        field_id: form.field_id ? Number(form.field_id) : null,
+        nitrogen: n,
+        phosphorus: p,
+        potassium: k,
+        ph,
+        organic_matter: om,
+        moisture,
+      };
+
+      const created = await soilRecordsApi.create(payload);
+      if (photoFile) {
+        await soilImagesApi.upload(photoFile, created.id);
+      }
+
+      const [advRes, mlRes, assessRes] = await Promise.all([
+        soilRecordsApi.advisory(created.id),
+        mlApi.predictNutrientDeficiency({ nitrogen: n, phosphorus: p, potassium: k, ph, organic_matter: om, moisture }).catch(() => null),
+        assessmentsApi.get(created.id).catch(() => null),
+      ]);
+
+      setSavedRecord(created);
+      setAdvisory(advRes);
+      setMlPrediction(mlRes);
+      setFullAssessment(assessRes);
+      setStep(3);
+      setToast({
+        message: tx("Saved to your farm history.", {
+          hi: "आपके खेत के इतिहास में सहेजा गया।",
+        }),
+        tone: "success",
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : tx("Failed to save your soil check. Please double-check the numbers and try again.", {
+              hi: "मृदा जांच सहेजने में समस्या हुई। कृपया मान जांचकर पुनः प्रयास करें।",
+            }),
       );
     } finally {
-      setScreeningPhoto(false);
+      setSubmitting(false);
     }
-  }
+  };
 
-  function applyPreset(presetValues: typeof initialValues) {
-    setValues({
-      ...presetValues,
-      sample_code: generatePresetCode(presetValues.sample_code),
-    });
-    setErrors({});
-    setMessage("");
-    setSuccessRecordId(null);
-  }
-
-  function validate() {
-    const nextErrors: Record<string, string> = {};
-    if (values.sample_code.trim().length < 2) {
-      nextErrors.sample_code = tx("Sample ID must be at least 2 characters.");
+  const handleRunPhotoScreen = async () => {
+    if (!screenFile) return;
+    setScreening(true);
+    setErrorMsg("");
+    try {
+      const res = await assessmentsApi.screenImage(screenFile, screenTarget);
+      setScreenResult(res);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : tx("Smart photo check failed. Please upload a clear JPEG or PNG photo.", {
+              hi: "फ़ोटो जांच विफल हुई। कृपया स्पष्ट JPEG या PNG फ़ोटो अपलोड करें।",
+            }),
+      );
+    } finally {
+      setScreening(false);
     }
-    const numKeys = ["nitrogen", "phosphorus", "potassium", "ph", "organic_matter", "moisture"];
-    numKeys.forEach((key) => {
-      const v = values[key as keyof typeof values].trim();
-      if (v === "") {
-        nextErrors[key] = tx("Required field");
-      } else {
-        const num = Number(v);
-        if (isNaN(num)) nextErrors[key] = tx("Must be a valid number");
-        else if (num < 0) nextErrors[key] = tx("Cannot be negative");
-      }
-    });
+  };
 
-    const phVal = Number(values.ph);
-    if (!isNaN(phVal) && (phVal < 0 || phVal > 14)) {
-      nextErrors.ph = tx("pH must be between 0 and 14");
-    }
-
-    const moistVal = Number(values.moisture);
-    if (!isNaN(moistVal) && moistVal > 100) {
-      nextErrors.moisture = tx("Moisture cannot exceed 100%");
-    }
-
-    const omVal = Number(values.organic_matter);
-    if (!isNaN(omVal) && omVal > 100) {
-      nextErrors.organic_matter = tx("Organic matter cannot exceed 100%");
-    }
-
-    setErrors(nextErrors);
-    return Object.keys(nextErrors).length === 0;
-  }
-
-  function stopVoice() {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setSpeaking(false);
-  }
-
-  async function speakAdvisory() {
-    if (!liveAdvisory) return;
+  const handleToggleSpeak = useCallback(async () => {
     if (speaking) {
-      stopVoice();
+      stopLocalizedAdvisory(audioRef);
+      setSpeaking(false);
       return;
     }
+
+    const { n, p, k, ph, om, moisture } = parsedNumbers;
     setSpeaking(true);
     setVoiceNote("");
     try {
-      const res = await advisoryApi.speak({
-        nitrogen: Number(values.nitrogen),
-        phosphorus: Number(values.phosphorus),
-        potassium: Number(values.potassium),
-        ph: Number(values.ph),
-        organic_matter: Number(values.organic_matter),
-        moisture: Number(values.moisture),
+      const result = await playLocalizedAdvisory({
+        measurements: {
+          nitrogen: n,
+          phosphorus: p,
+          potassium: k,
+          ph,
+          organic_matter: om,
+          moisture,
+        },
         language: lang,
+        audioRef,
+        onEnd: () => setSpeaking(false),
       });
-      if (res.provider === "sarvam_ai" && res.audio_base64) {
-        const audio = new Audio(`data:${res.mime_type || "audio/wav"};base64,${res.audio_base64}`);
-        audioRef.current = audio;
-        audio.onended = () => setSpeaking(false);
-        audio.onerror = () => setSpeaking(false);
-        await audio.play();
-        setVoiceNote(`Sarvam AI (${LANGUAGE_NAMES[lang]})`);
-        return;
-      }
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(res.text);
-        utter.lang = res.language_code;
-        utter.onend = () => setSpeaking(false);
-        utter.onerror = () => setSpeaking(false);
-        window.speechSynthesis.speak(utter);
-        setVoiceNote(`Browser speech fallback (${LANGUAGE_NAMES[lang]}) — Sarvam AI cloud key unavailable`);
-        return;
-      }
-      setVoiceNote(res.text);
-      setSpeaking(false);
+      setSpokenScript(result.text);
+      setVoiceNote(tx(result.noteKey));
     } catch {
       setSpeaking(false);
-    }
-  }
-
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!validate()) return;
-
-    setSaving(true);
-    setMessage("");
-    setSuccessRecordId(null);
-    setSavedFusion(null);
-
-    try {
-      // 1. Persist the soil record
-      const record = await soilRecordsApi.create({
-        sample_code: values.sample_code.trim(),
-        farm_field: values.farm_field.trim() || null,
-        nitrogen: Number(values.nitrogen),
-        phosphorus: Number(values.phosphorus),
-        potassium: Number(values.potassium),
-        ph: Number(values.ph),
-        organic_matter: Number(values.organic_matter),
-        moisture: Number(values.moisture),
+      setToast({
+        message: tx("Voice playback is unavailable right now.", { hi: "अभी आवाज़ उपलब्ध नहीं है।" }),
+        tone: "info",
       });
-
-      // 2. Upload image if attached
-      if (file) {
-        try {
-          await soilImagesApi.upload(file, record.id, setProgress);
-        } catch (imgErr) {
-          setMessage(
-            `Soil record saved successfully, but image upload encountered an issue: ${
-              imgErr instanceof Error ? imgErr.message : "Upload error"
-            }`,
-          );
-          setSuccessRecordId(record.id);
-          setSaving(false);
-          return;
-        }
-      }
-
-      const full = await assessmentsApi.get(record.id).catch(() => null);
-      setSavedFusion(full);
-      setSuccessRecordId(record.id);
-      setMessage(
-        `Assessment for "${record.sample_code}" saved and analyzed successfully!`,
-      );
-      // Reset form
-      setValues(initialValues);
-      setFile(null);
-      setPreview("");
-      setProgress(0);
-      setErrors({});
-    } catch (err) {
-      setMessage(
-        err instanceof Error ? err.message : "Unable to complete soil assessment.",
-      );
-    } finally {
-      setSaving(false);
     }
-  }
+  }, [speaking, parsedNumbers, lang, tx]);
+
+  const resetAll = () => {
+    handleRemovePhoto();
+    setSavedRecord(null);
+    setAdvisory(null);
+    setMlPrediction(null);
+    setFullAssessment(null);
+    setErrorMsg("");
+    setShcSummary(null);
+    setStep(0);
+    generateSampleCode();
+  };
+
+  const photoScreenStages: ImageStageItem[] = useMemo(() => {
+    if (!screenResult) return [];
+    const list: ImageStageItem[] = [
+      {
+        id: "original",
+        label: tx("Original Photo", { hi: "मूल फ़ोटो" }),
+        src: screenPreviewUrl,
+        shows: tx("Original photograph uploaded or captured in the field.", { hi: "खेत से ली गई आपकी मूल फ़ोटो।" }),
+        doesNotProve: tx("A photo alone cannot replace a chemical soil lab report.", {
+          hi: "केवल फ़ोटो प्रयोगशाला रासायनिक जांच की जगह नहीं लेती।",
+        }),
+      },
+    ];
+    if (screenResult.previews?.corrected_data_url) {
+      list.push({
+        id: "corrected",
+        label: tx("Lighting Balanced", { hi: "रोशनी संतुलित" }),
+        src: screenResult.previews.corrected_data_url,
+        shows: tx("Automatic lighting & soil focus adjustment to reduce sunlight glare.", {
+          hi: "तेज़ धूप या छाया को कम करने के लिए स्वचालित रोशनी संतुलन।",
+        }),
+        doesNotProve: tx("Improves visual clarity for inspection, not chemical calibration.", {
+          hi: "यह दृश्य स्पष्टता बढ़ाता है, रासायनिक माप नहीं।",
+        }),
+      });
+    }
+    if (screenResult.previews?.segmented_data_url) {
+      list.push({
+        id: "segmented",
+        label: tx("Soil Focus View", { hi: "मिट्टी मुख्य दृश्य" }),
+        src: screenResult.previews.segmented_data_url,
+        shows: tx("Isolates the soil surface from background leaves or stones.", {
+          hi: "पृष्ठभूमि से अलग की गई मुख्य मिट्टी सतह।",
+        }),
+        doesNotProve: tx("Focuses on surface area rather than subsurface root moisture.", {
+          hi: "केवल ऊपरी सतह दिखाता है।",
+        }),
+      });
+    }
+    if (screenResult.previews?.gradcam_data_url) {
+      list.push({
+        id: "gradcam",
+        label: tx("Soil Focus Map", { hi: "मृदा फ़ोकस मानचित्र" }),
+        src: screenResult.previews.gradcam_data_url,
+        badge:
+          screenResult.target === "foliar"
+            ? tx("Leaf Check Scan", { hi: "पत्ती जांच" })
+            : tx("AI Soil Texture Scan", { hi: "AI बनावट स्कैन" }),
+        shows: tx("Highlighted warm spots show which regions shaped the AI result.", {
+          hi: "नारंगी/लाल क्षेत्र दिखाते हैं कि AI ने किन हिस्सों पर ध्यान दिया।",
+        }),
+        doesNotProve:
+          screenResult.target === "foliar"
+            ? tx("Leaf symptoms offer early clues; verify with a Soil Health Card before heavy fertilizing.", {
+                hi: "पत्ती के लक्षण प्रारंभिक संकेत हैं; भारी उर्वरक से पहले मिट्टी जांच कराएं।",
+              })
+            : tx("Inspects soil grain texture; does not measure exact chemical mg/kg nutrients.", {
+                hi: "यह मिट्टी कण की बनावट बताता है, रासायनिक mg/kg पोषक नहीं।",
+              }),
+      });
+    }
+    return list;
+  }, [screenResult, screenPreviewUrl, tx]);
+
+  const livePhStatus = useMemo(() => {
+    const ph = Number(form.ph);
+    if (!form.ph.trim() || !Number.isFinite(ph)) return null;
+    if (ph < 6.0) return { label: "Acidic (< 6.0)", tone: "warning" as const };
+    if (ph <= 7.5) return { label: "Optimal (6.0–7.5)", tone: "optimal" as const };
+    return { label: "Alkaline (> 7.5)", tone: "warning" as const };
+  }, [form.ph]);
 
   return (
-    <DashboardLayout>
-      {/* Page Header */}
-      <div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-end">
-        <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-            <Cpu size={12} /> {tx("AI Soil Health Assessment")}
-          </span>
-          <h2 className="mt-2 text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
-            {tx("New Field Soil Diagnostic")}
-          </h2>
-          <p className="mt-1 text-sm text-slate-500">
-            {tx("Enter laboratory measurements or capture soil photography for real-time crop & fertilizer advisories.")}
-          </p>
-        </div>
+    <DashboardLayout title={tx("Soil Check", { hi: "मृदा जांच", kn: "ಮಣ್ಣು ಪರೀಕ್ಷೆ", ta: "மண் ஆய்வு" })}>
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow={tx("Field Check", { hi: "खेत जांच" })}
+          title={tx("Soil Health Check", { hi: "मृदा स्वास्थ्य जांच" })}
+          subtitle={tx(
+            "Enter lab values (or paste your Soil Health Card) step-by-step, or run a smart photo soil check.",
+            {
+              hi: "चरणबद्ध रूप से लैब मान दर्ज करें (या मृदा स्वास्थ्य कार्ड पेस्ट करें), या स्मार्ट फ़ोटो जांच करें।",
+            },
+          )}
+          actions={
+            <div className="inline-flex rounded-xl bg-[#111B15] p-1 border border-[#29372D] shadow-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("lab");
+                  setErrorMsg("");
+                }}
+                className={`ss-btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold ${
+                  mode === "lab"
+                    ? "bg-[#174B35] text-[#E8EEE8] border border-[#25A56A]/35"
+                    : "text-[#9BA99F] hover:text-[#E8EEE8]"
+                }`}
+              >
+                <FlaskConical className="w-3.5 h-3.5 text-[#C5A66A]" />
+                <span>{tx("Lab Soil Check", { hi: "लैब मृदा जांच" })}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("photo");
+                  setErrorMsg("");
+                }}
+                className={`ss-btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold ${
+                  mode === "photo"
+                    ? "bg-[#174B35] text-[#E8EEE8] border border-[#25A56A]/35"
+                    : "text-[#9BA99F] hover:text-[#E8EEE8]"
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5 text-[#25A56A]" />
+                <span>{tx("Smart Photo Check", { hi: "स्मार्ट फ़ोटो जांच" })}</span>
+              </button>
+            </div>
+          }
+        />
 
-        {/* Quick Scenario Presets */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold text-slate-400 uppercase tracking-wider mr-1">
-            {tx("Presets:")}
-          </span>
-          {presets.map((p) => (
-            <button
-              key={p.name}
-              type="button"
-              onClick={() => applyPreset(p.values)}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-800 transition-all"
-              title={p.desc}
-            >
-              {tx(p.name)}
-            </button>
-          ))}
-        </div>
-      </div>
+        {errorMsg && <ErrorState message={errorMsg} />}
 
-      {/* Success Notification Alert */}
-      {successRecordId && (
-        <div className="mb-6 rounded-2xl border border-emerald-200 bg-emerald-50/90 p-5 shadow-sm">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <CheckCircle2 size={22} className="text-emerald-600 mt-0.5 shrink-0" />
-              <div>
-                <p className="font-bold text-emerald-950 text-base">{message}</p>
-                <p className="mt-1 text-xs text-emerald-700">
-                  Data points and computer-vision features are indexed in PostgreSQL. You can view its full crop diagnostic report or download the printable A4 PDF.
-                </p>
-                {(savedFusion?.ml_soil_fertility?.available || savedFusion?.cnn_soil_classification?.available) && (
-                  <div className="mt-2.5 rounded-xl border border-indigo-200 bg-white/90 p-3 text-xs text-slate-800 space-y-1">
-                    {savedFusion?.ml_soil_fertility?.available && (
-                      <p className="font-bold text-emerald-800">
-                        Soil Fertility ML ({savedFusion.ml_soil_fertility.algorithm}):{" "}
-                        {savedFusion.ml_soil_fertility.prediction} (
-                        {Math.round((savedFusion.ml_soil_fertility.confidence || 0) * 100)}%)
-                      </p>
-                    )}
-                    {savedFusion?.cnn_soil_classification?.available && (
-                      <p className="font-bold text-indigo-800">
-                        CNN Physical Soil Grading ({savedFusion.cnn_soil_classification.backbone}):{" "}
-                        {savedFusion.cnn_soil_classification.prediction} (
-                        {Math.round((savedFusion.cnn_soil_classification.confidence || 0) * 100)}%)
-                      </p>
-                    )}
-                    {savedFusion.cross_modal_notes && savedFusion.cross_modal_notes.length > 0 && (
-                      <p className="mt-1 text-[11px] text-slate-600">
-                        {savedFusion.cross_modal_notes[0]}
-                      </p>
-                    )}
+        {mode === "lab" ? (
+          <div className="space-y-6">
+            <StepProgress
+              steps={steps}
+              currentStep={step}
+              onStepClick={(idx) => {
+                if (idx < 3) setStep(idx);
+              }}
+            />
+
+            {/* STEP 1: Field Identification + SHC Import */}
+            {step === 0 && (
+              <div key="step-0" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start ss-fade-up">
+                <div className="lg:col-span-7 ss-card p-6 space-y-5">
+                  <div>
+                    <h2 className="text-lg font-semibold text-[#E8EEE8]">
+                      {tx("Step 1 · Identify Your Sample & Field", { hi: "चरण 1 · नमूना और खेत चुनें" })}
+                    </h2>
+                    <p className="text-xs text-[#9BA99F] mt-1">
+                      {tx("Give this test a Sample ID so you can find it later in Past Reports.", {
+                        hi: "बाद में पिछली रिपोर्ट में आसानी से खोजने के लिए नमूना आईडी दें।",
+                      })}
+                    </p>
                   </div>
-                )}
-                <div className="mt-3 flex flex-wrap gap-3">
-                  <Link
-                    href={`/records?view=${successRecordId}`}
-                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800 shadow-sm"
-                  >
-                    <span>View Record Report</span>
-                    <ArrowRight size={13} />
-                  </Link>
-                  <a
-                    href={soilRecordsApi.reportPdfUrl(successRecordId)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-                  >
-                    <Download size={13} />
-                    <span>Download PDF Report</span>
-                  </a>
-                  {savedFusion && savedFusion.images.length > 0 && (
-                    <Link
-                      href="/images"
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-50"
-                    >
-                      <span>Inspect Grad-CAM</span>
-                    </Link>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSuccessRecordId(null);
-                      setSavedFusion(null);
-                    }}
-                    className="rounded-xl border border-emerald-300 px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSuccessRecordId(null)}
-              className="text-emerald-500 hover:text-emerald-700"
-            >
-              <X size={18} />
-            </button>
-          </div>
-        </div>
-      )}
 
-      {/* Error Notification Alert */}
-      {message && !successRecordId && (
-        <div className="mb-6 flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/90 p-4 text-sm text-rose-800">
-          <AlertCircle size={20} className="text-rose-600 shrink-0 mt-0.5" />
-          <div className="flex-1">
-            <p className="font-bold">Assessment Verification Issue</p>
-            <p className="mt-0.5 text-xs text-rose-700">{message}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setMessage("")}
-            className="text-rose-500 hover:text-rose-700"
-          >
-            <X size={16} />
-          </button>
-        </div>
-      )}
+                  <div className="space-y-4">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label htmlFor="sample-code" className="text-xs font-semibold text-[#C7D4C9]">
+                          {tx("Sample ID", { hi: "नमूना आईडी" })} <span className="text-[#E58A8A]">*</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={generateSampleCode}
+                          className="text-[11px] font-semibold text-[#C5A66A] hover:text-[#DFC289]"
+                        >
+                          {tx("New ID", { hi: "नया आईडी" })}
+                        </button>
+                      </div>
+                      <input
+                        id="sample-code"
+                        type="text"
+                        required
+                        value={form.sample_code}
+                        onChange={(e) => setForm((prev) => ({ ...prev, sample_code: e.target.value }))}
+                        placeholder="e.g. GJ-VAD-2026-001"
+                        className="ss-input font-mono tabular-nums"
+                      />
+                    </div>
 
-      {/* Mode Selector: Full Lab + Photo vs Photo-Only CNN Screening */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-2xs">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1 text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => setDiagnosticMode("full")}
-            className={`rounded-lg px-3.5 py-2 transition-all ${
-              diagnosticMode === "full"
-                ? "bg-[#174b35] text-white shadow-2xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            {tx("Full Lab + Photo Assessment")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setDiagnosticMode("photo_only")}
-            className={`rounded-lg px-3.5 py-2 transition-all ${
-              diagnosticMode === "photo_only"
-                ? "bg-[#174b35] text-white shadow-2xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            {tx("Photo-Only Physical Screening (No Lab Numbers)")}
-          </button>
-        </div>
-        {diagnosticMode === "full" && (
-          <button
-            type="button"
-            onClick={() => setShcOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-          >
-            <FileText size={14} />
-            <span>{shcOpen ? tx("Close") : tx("Auto-Fill from Soil Health Card Text")}</span>
-          </button>
-        )}
-      </div>
+                    {fields.length > 0 && (
+                      <div>
+                        <label htmlFor="saved-field" className="block text-xs font-semibold text-[#C7D4C9] mb-1.5">
+                          {tx("Pick a Saved Field (Optional)", { hi: "सहेजा गया खेत चुनें (वैकल्पिक)" })}
+                        </label>
+                        <select
+                          id="saved-field"
+                          value={form.field_id}
+                          onChange={(e) => handleFieldSelection(e.target.value)}
+                          className="ss-input"
+                        >
+                          <option value="">{tx("— Enter field name manually —", { hi: "— खेत का नाम लिखें —" })}</option>
+                          {fields.map((f) => (
+                            <option key={f.id} value={String(f.id)}>
+                              {f.field_name} ({f.field_code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
-      {diagnosticMode === "full" && shcNotice && (
-        <div className="mb-6 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-900">
-          <span className="font-medium">{shcNotice}</span>
-          <button
-            type="button"
-            onClick={() => setShcNotice("")}
-            className="text-emerald-600 hover:text-emerald-900"
-          >
-            <X size={14} />
-          </button>
-        </div>
-      )}
+                    <div>
+                      <label htmlFor="farm-field" className="block text-xs font-semibold text-[#C7D4C9] mb-1.5">
+                        {tx("Farm or Plot Name (Optional)", { hi: "खेत या प्लॉट का नाम (वैकल्पिक)" })}
+                      </label>
+                      <input
+                        id="farm-field"
+                        type="text"
+                        value={form.farm_field}
+                        onChange={(e) => setForm((prev) => ({ ...prev, farm_field: e.target.value }))}
+                        placeholder="e.g. North Paddy Plot #2"
+                        className="ss-input"
+                      />
+                    </div>
+                  </div>
 
-      {diagnosticMode === "full" && shcOpen && (
-        <div className="mb-6 rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                {tx("Paste Soil Health Card / Lab Report Text")}
-              </h3>
-              <p className="text-xs text-slate-500">
-                {tx("Paste any Government Soil Health Card (SHC) SMS, PDF text, or private soil lab report below. The system automatically extracts N, P, K (converting kg/ha to mg/kg if detected), pH, Organic Matter/Carbon, and Moisture.")}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                setShcText("Sample: SHC-KVK-2026 | N: 138 mg/kg | P: 42 mg/kg | K: 108 mg/kg | pH: 6.5 | OC: 0.85% | Moisture: 23%")
-              }
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              {tx("Sample Text")}
-            </button>
-          </div>
-          <textarea
-            rows={3}
-            value={shcText}
-            onChange={(e) => setShcText(e.target.value)}
-            placeholder="e.g. N: 140, P: 45, K: 110, pH: 6.8, OC: 1.1%, Moisture: 24%"
-            className="mt-3 w-full rounded-xl border border-slate-200 p-3 text-xs font-mono text-slate-800 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
-          />
-          <div className="mt-3 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShcOpen(false)}
-              className="rounded-xl border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-            >
-              {tx("Close")}
-            </button>
-            <button
-              type="button"
-              onClick={() => applySoilCardText(shcText)}
-              disabled={!shcText.trim()}
-              className="rounded-xl bg-[#174b35] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#103c2a] disabled:opacity-50"
-            >
-              {tx("Extract & Auto-Fill Form")}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {diagnosticMode === "photo_only" ? (
-        <div className="grid gap-8 lg:grid-cols-12 items-start">
-          <div className="lg:col-span-5 space-y-5">
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2">
-                <Camera size={16} className="text-emerald-600" />
-                {photoScreenTarget === "foliar" ? "Crop Leaf / Foliar Photo Input" : "Soil Camera / Photo Input"}
-              </h3>
-              <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1 text-[11px] font-bold">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPhotoScreenTarget("soil");
-                    setPhotoScreenResult(null);
-                  }}
-                  className={`rounded-lg px-2.5 py-1.5 transition-all ${
-                    photoScreenTarget === "soil"
-                      ? "bg-white text-[#174b35] shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {tx("Soil Texture (PSD CNN)")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPhotoScreenTarget("foliar");
-                    setPhotoScreenResult(null);
-                  }}
-                  className={`rounded-lg px-2.5 py-1.5 transition-all ${
-                    photoScreenTarget === "foliar"
-                      ? "bg-white text-[#174b35] shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {tx("Leaf NPK Deficiency CNN")}
-                </button>
-              </div>
-              <p className="mt-2 text-xs text-slate-500">
-                {tx("Upload or snap a soil or plant leaf photo for real-time PyTorch CNN screening — no manual N, P, K numbers required.")}
-              </p>
-
-              {cameraOpen ? (
-                <div className="mt-4">
-                  <CameraCapture
-                    onCapture={handleFileSelection}
-                    onClose={() => setCameraOpen(false)}
-                  />
-                </div>
-              ) : file && preview ? (
-                <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={preview}
-                    alt="Selected soil photo"
-                    className="aspect-[4/3] w-full rounded-xl object-cover border border-emerald-200"
-                  />
-                  <div className="mt-3 flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-bold text-slate-800">{file.name}</span>
+                  <div className="pt-2 flex justify-end">
                     <button
                       type="button"
                       onClick={() => {
-                        setFile(null);
-                        setPreview("");
-                        setPhotoScreenResult(null);
+                        if (validateStepOne()) setStep(1);
                       }}
-                      className="text-xs font-bold text-rose-600 hover:underline"
+                      className="ss-btn-tactile inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#174B35] hover:bg-[#1E6044] border border-[#25A56A]/40 text-[#E8EEE8] text-sm font-semibold"
                     >
-                      Change Photo
+                      <span>{tx("Next: Enter Soil Values", { hi: "आगे: मिट्टी के मान दर्ज करें" })}</span>
+                      <ArrowRight className="w-4 h-4 text-[#C5A66A]" />
                     </button>
                   </div>
                 </div>
-              ) : (
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 p-6 text-center hover:border-emerald-500 hover:bg-emerald-50/30 transition-all"
-                  >
-                    <UploadCloud size={24} className="text-emerald-600" />
-                    <span className="mt-2 text-xs font-bold text-slate-700">{tx("Upload Photo")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCameraOpen(true)}
-                    className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 p-6 text-center hover:border-emerald-500 hover:bg-emerald-50/30 transition-all"
-                  >
-                    <Camera size={24} className="text-teal-600" />
-                    <span className="mt-2 text-xs font-bold text-slate-700">{tx("Use Live Camera")}</span>
-                  </button>
-                </div>
-              )}
 
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/jpeg,image/png"
-                className="hidden"
-                onChange={(e) => handleFileSelection(e.target.files?.[0])}
-              />
-              <input
-                ref={mobileCameraInputRef}
-                type="file"
-                accept="image/jpeg,image/png"
-                capture="environment"
-                className="hidden"
-                onChange={(e) => handleFileSelection(e.target.files?.[0])}
-              />
-              <div className="mt-2 flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => mobileCameraInputRef.current?.click()}
-                  className="text-[11px] font-semibold text-teal-700 hover:underline"
-                >
-                  Open native Android rear camera (capture=environment)
-                </button>
-              </div>
-
-              <button
-                type="button"
-                disabled={!file || screeningPhoto}
-                onClick={() => void runPhotoOnlyScreening()}
-                className="mt-5 w-full flex items-center justify-center gap-2 rounded-xl bg-[#174b35] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#103c2a] disabled:opacity-50"
-              >
-                <Sparkles size={16} />
-                <span>
-                  {screeningPhoto
-                    ? tx("Screening Photo...")
-                    : tx("Run AI Screening")}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <div className="lg:col-span-7">
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-              {photoScreenResult ? (
-                <div className="space-y-5">
-                  {(() => {
-                    const activePrediction =
-                      photoScreenResult.target === "foliar"
-                        ? photoScreenResult.foliar_npk_classification
-                        : photoScreenResult.cnn_soil_classification;
-                    return (
-                      <>
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                          <div>
-                            <h3 className="text-base font-extrabold text-slate-900">
-                              {photoScreenResult.target === "foliar"
-                                ? "Foliar NPK Nutrient Deficiency Screening"
-                                : "Visual Physical Soil Screening Result"}
-                            </h3>
-                            <p className="text-xs text-slate-500">
-                              {photoScreenResult.original_filename} · {photoScreenResult.width}×{photoScreenResult.height}
-                            </p>
-                          </div>
-                          <span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-bold text-indigo-800">
-                            {activePrediction?.available
-                              ? `${activePrediction.prediction} (${Math.round((activePrediction.confidence || 0) * 100)}%)`
-                              : activePrediction?.status || "Unavailable"}
-                          </span>
-                        </div>
-
-                        <div className="grid gap-3 sm:grid-cols-3">
-                          {photoScreenResult.previews.corrected_data_url && (
-                            <div>
-                              <span className="text-[11px] font-bold text-slate-600 block mb-1">224×224 Color Corrected</span>
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={photoScreenResult.previews.corrected_data_url} alt="Corrected soil" className="w-full aspect-square rounded-xl border border-slate-200 object-cover" />
-                            </div>
-                          )}
-                          {photoScreenResult.previews.segmented_data_url && (
-                            <div>
-                              <span className="text-[11px] font-bold text-slate-600 block mb-1">GrabCut Foreground</span>
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={photoScreenResult.previews.segmented_data_url} alt="Segmented soil" className="w-full aspect-square rounded-xl border border-slate-200 object-cover bg-slate-50" />
-                            </div>
-                          )}
-                          {photoScreenResult.previews.gradcam_data_url && (
-                            <div>
-                              <span className="text-[11px] font-bold text-indigo-700 block mb-1">PyTorch CNN Grad-CAM</span>
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={photoScreenResult.previews.gradcam_data_url} alt="Grad-CAM overlay" className="w-full aspect-square rounded-xl border border-indigo-200 object-cover" />
-                            </div>
-                          )}
-                        </div>
-
-                        {activePrediction?.probabilities && (
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            {Object.entries(activePrediction.probabilities).map(([cls, prob]) => (
-                              <div key={cls} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs">
-                                <div className="flex justify-between font-bold text-slate-800">
-                                  <span className="truncate">{cls}</span>
-                                  <span>{Math.round(prob * 100)}%</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {photoScreenResult.foliar_npk_classification?.agronomic_guidance && (
-                          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-xs space-y-1.5">
-                            <p className="font-bold text-emerald-950">Agronomic Nutrient Diagnosis &amp; Action</p>
-                            <p className="text-emerald-900">
-                              <span className="font-semibold">Symptoms:</span>{" "}
-                              {photoScreenResult.foliar_npk_classification.agronomic_guidance.visual_symptoms}
-                            </p>
-                            <p className="text-emerald-900">
-                              <span className="font-semibold">Likely Status:</span>{" "}
-                              {photoScreenResult.foliar_npk_classification.agronomic_guidance.likely_nutrient_state}
-                            </p>
-                            <p className="text-emerald-950 font-medium">
-                              <span className="font-semibold">Recommended Action:</span>{" "}
-                              {photoScreenResult.foliar_npk_classification.agronomic_guidance.recommended_action}
-                            </p>
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
-
-                  <div className="grid gap-3 sm:grid-cols-3 text-xs">
-                    <div className="rounded-xl border border-slate-200 p-3">
-                      <span className="text-[10px] font-bold uppercase text-slate-400">OpenCV Tone</span>
-                      <p className="mt-1 font-bold text-slate-900">
-                        {photoScreenResult.visual_analysis.dominant_color_hex.toUpperCase()} · Darkness {photoScreenResult.visual_analysis.soil_tone.darkness_index}%
-                      </p>
+                {/* Discoverable Soil Health Card Auto-Fill */}
+                <div className="lg:col-span-5 ss-card p-6 space-y-4 bg-[#17241C]">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-[#174B35]/70 border border-[#25A56A]/30 text-[#C5A66A] flex items-center justify-center shrink-0">
+                      <ClipboardPaste className="w-5 h-5" />
                     </div>
-                    <div className="rounded-xl border border-slate-200 p-3">
-                      <span className="text-[10px] font-bold uppercase text-slate-400">Surface Roughness</span>
-                      <p className="mt-1 font-bold text-slate-900">
-                        Edge {photoScreenResult.visual_analysis.texture.edge_density_pct}% · {photoScreenResult.visual_analysis.texture.estimated_class}
-                      </p>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 p-3">
-                      <span className="text-[10px] font-bold uppercase text-slate-400">Sharpness / Light</span>
-                      <p className="mt-1 font-bold text-slate-900">
-                        {photoScreenResult.visual_analysis.texture.sharpness_score}/100 · {photoScreenResult.visual_analysis.texture.illumination}
+                    <div>
+                      <h3 className="text-sm font-semibold text-[#E8EEE8]">
+                        {tx("Paste Your Soil Health Card", { hi: "मृदा स्वास्थ्य कार्ड पेस्ट करें" })}
+                      </h3>
+                      <p className="text-xs text-[#9BA99F] mt-0.5 leading-relaxed">
+                        {tx("Have a lab SMS or PDF report? Paste the text here to fill in NPK, pH, Organic Matter, and Moisture automatically.", {
+                          hi: "क्या आपके पास लैब रिपोर्ट या SMS है? यहाँ पेस्ट करें और सभी मान स्वतः भरें।",
+                        })}
                       </p>
                     </div>
                   </div>
 
-                  <p className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-900 leading-relaxed">
-                    {photoScreenResult.scientific_note}
-                  </p>
-
-                  <div className="flex justify-end">
+                  {!shcOpen ? (
                     <button
                       type="button"
-                      onClick={() => setDiagnosticMode("full")}
-                      className="rounded-xl bg-[#174b35] px-4 py-2 text-xs font-bold text-white hover:bg-[#103c2a]"
+                      onClick={() => setShcOpen(true)}
+                      className="ss-btn-tactile w-full px-4 py-2.5 rounded-xl border border-[#29372D] bg-[#111B15] hover:border-[#25A56A]/50 hover:bg-[#15221A] text-xs font-semibold text-[#E8EEE8]"
                     >
-                      Add Lab NPK Numbers &amp; Save Full Record &rarr;
+                      {tx("Paste Lab Report Text", { hi: "लैब रिपोर्ट टेक्स्ट पेस्ट करें" })}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="py-16 text-center">
-                  <Camera size={28} className="mx-auto text-slate-300 mb-3" />
-                  <h4 className="font-bold text-slate-800 text-sm">
-                    {photoScreenTarget === "foliar"
-                      ? "Ready for Crop Leaf NPK Deficiency Screening"
-                      : "Ready for Camera-Only Physical Soil Screening"}
-                  </h4>
-                  <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
-                    {photoScreenTarget === "foliar"
-                      ? "Upload or snap a crop leaf photograph on the left to classify Healthy vs Nitrogen (N), Phosphorus (P), or Potassium (K) deficiency with PyTorch Grad-CAM."
-                      : "Upload or snap a close-range soil photo on the left to inspect ResNet-18 PSD particle-size grading, GrabCut isolation, OpenCV surface cues, and Grad-CAM heatmaps."}
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : (
-      /* Main Dual-Column Workspace */
-      <form onSubmit={handleSubmit} className="grid gap-8 lg:grid-cols-12 items-start">
-        {/* Left Column: Form Inputs (7 cols) */}
-        <div className="lg:col-span-7 space-y-6">
-          {/* Section 1: Identification */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
-              <FileText size={16} className="text-emerald-600" />
-              {tx("1. Sample Identification")}
-            </h3>
-
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  {tx("Sample ID")} <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={values.sample_code}
-                  onChange={(e) =>
-                    setValues({ ...values, sample_code: e.target.value })
-                  }
-                  placeholder="e.g. FIELD-A2-2026"
-                  className={`mt-1.5 w-full rounded-xl border px-3.5 py-2.5 text-sm font-medium outline-none transition-all ${
-                    errors.sample_code
-                      ? "border-rose-400 bg-rose-50/30 text-rose-900 focus:ring-2 focus:ring-rose-200"
-                      : "border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
-                  }`}
-                />
-                {errors.sample_code && (
-                  <p className="mt-1 text-xs text-rose-600">{errors.sample_code}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  {tx("Farm / Field Name")}
-                </label>
-                <input
-                  type="text"
-                  value={values.farm_field}
-                  onChange={(e) =>
-                    setValues({ ...values, farm_field: e.target.value })
-                  }
-                  placeholder="e.g. Green Acres - Parcel #7"
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-medium outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition-all"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Section 2: Macronutrients (N, P, K) */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
-                <Leaf size={16} className="text-emerald-600" />
-                {tx("2. Primary Macronutrients (NPK)")}
-              </h3>
-              <span className="text-[11px] font-semibold text-slate-400">
-                {tx("Unit: mg/kg (ppm)")}
-              </span>
-            </div>
-
-            <div className="mt-4 grid gap-4 sm:grid-cols-3">
-              {/* Nitrogen */}
-              <div>
-                <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  <span>{tx("Nitrogen (N)")} *</span>
-                  <span title="Available nitrogen (mg/kg). Drives vegetative leaf growth; optimal 100-160 mg/kg." className="text-slate-400 cursor-help">
-                    <HelpCircle size={13} />
-                  </span>
-                </label>
-                <div className="relative mt-1.5">
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    max="2000"
-                    value={values.nitrogen}
-                    onChange={(e) =>
-                      setValues({ ...values, nitrogen: e.target.value })
-                    }
-                    placeholder="e.g. 140"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
-                  />
-                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium">
-                    mg/kg
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-slate-400">{tx("Target:")} 100–160</p>
-                {errors.nitrogen && (
-                  <p className="mt-0.5 text-xs text-rose-600">{errors.nitrogen}</p>
-                )}
-              </div>
-
-              {/* Phosphorus */}
-              <div>
-                <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  <span>{tx("Phosphorus (P)")} *</span>
-                  <span title="Available phosphorus (mg/kg). Essential for root development and flowering; optimal 30-60 mg/kg." className="text-slate-400 cursor-help">
-                    <HelpCircle size={13} />
-                  </span>
-                </label>
-                <div className="relative mt-1.5">
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    max="2000"
-                    value={values.phosphorus}
-                    onChange={(e) =>
-                      setValues({ ...values, phosphorus: e.target.value })
-                    }
-                    placeholder="e.g. 45"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
-                  />
-                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium">
-                    mg/kg
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-slate-400">{tx("Target:")} 30–60</p>
-                {errors.phosphorus && (
-                  <p className="mt-0.5 text-xs text-rose-600">{errors.phosphorus}</p>
-                )}
-              </div>
-
-              {/* Potassium */}
-              <div>
-                <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  <span>{tx("Potassium (K)")} *</span>
-                  <span title="Exchangeable potassium (mg/kg). Regulates water uptake and drought resilience; optimal 80-140 mg/kg." className="text-slate-400 cursor-help">
-                    <HelpCircle size={13} />
-                  </span>
-                </label>
-                <div className="relative mt-1.5">
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    max="2000"
-                    value={values.potassium}
-                    onChange={(e) =>
-                      setValues({ ...values, potassium: e.target.value })
-                    }
-                    placeholder="e.g. 110"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
-                  />
-                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium">
-                    mg/kg
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-slate-400">{tx("Target:")} 80–140</p>
-                {errors.potassium && (
-                  <p className="mt-0.5 text-xs text-rose-600">{errors.potassium}</p>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Section 3: Chemical & Physical (pH, OM, Moisture) */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
-              <Scale size={16} className="text-teal-600" />
-              {tx("3. Soil Chemical Balance & Moisture")}
-            </h3>
-
-            <div className="mt-4 grid gap-4 sm:grid-cols-3">
-              {/* Soil pH */}
-              <div>
-                <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  <span>{tx("Soil pH (0 - 14)")} *</span>
-                  <span title="Soil acidity/alkalinity on 0-14 scale. Optimal 6.0-7.5 maximizes N, P, K, and micronutrient availability." className="text-slate-400 cursor-help">
-                    <HelpCircle size={13} />
-                  </span>
-                </label>
-                <div className="relative mt-1.5">
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    max="14"
-                    value={values.ph}
-                    onChange={(e) => setValues({ ...values, ph: e.target.value })}
-                    placeholder="e.g. 6.8"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
-                  />
-                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium">
-                    pH
-                  </span>
-                </div>
-                {/* pH Scale Gradient bar */}
-                <div className="mt-2 h-1.5 w-full rounded-full bg-gradient-to-r from-red-500 via-emerald-500 to-blue-600 opacity-80" />
-                <div className="flex justify-between text-[10px] text-slate-400 mt-0.5">
-                  <span>{tx("Acidic (<6)")}</span>
-                  <span className="text-emerald-600 font-semibold">6.0–7.5</span>
-                  <span>{tx("Alkaline (>7.5)")}</span>
-                </div>
-                {errors.ph && (
-                  <p className="mt-0.5 text-xs text-rose-600">{errors.ph}</p>
-                )}
-              </div>
-
-              {/* Organic Matter */}
-              <div>
-                <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  <span>{tx("Organic Matter (%)")} *</span>
-                  <span title="Humus & Soil Organic Matter % (or Organic Carbon % x 1.724). Drives microbial activity, water retention, and CEC; ideal > 2.5%." className="text-slate-400 cursor-help">
-                    <HelpCircle size={13} />
-                  </span>
-                </label>
-                <div className="relative mt-1.5">
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    max="100"
-                    value={values.organic_matter}
-                    onChange={(e) =>
-                      setValues({ ...values, organic_matter: e.target.value })
-                    }
-                    placeholder="e.g. 3.5"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
-                  />
-                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium">
-                    %
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-slate-400">{tx("Ideal: > 2.5%")}</p>
-                {errors.organic_matter && (
-                  <p className="mt-0.5 text-xs text-rose-600">
-                    {errors.organic_matter}
-                  </p>
-                )}
-              </div>
-
-              {/* Moisture Content */}
-              <div>
-                <label className="flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  <span>{tx("Moisture Content (%)")} *</span>
-                  <span title="Volumetric/gravimetric soil water percentage. Controls root nutrient diffusion; optimal 18%-32% for most upland crops." className="text-slate-400 cursor-help">
-                    <HelpCircle size={13} />
-                  </span>
-                </label>
-                <div className="relative mt-1.5">
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    max="100"
-                    value={values.moisture}
-                    onChange={(e) =>
-                      setValues({ ...values, moisture: e.target.value })
-                    }
-                    placeholder="e.g. 24"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
-                  />
-                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium">
-                    %
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-slate-400">{tx("Ideal: 18% - 32%")}</p>
-                {errors.moisture && (
-                  <p className="mt-0.5 text-xs text-rose-600">{errors.moisture}</p>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Section 4: Soil Visual Imagery & Camera Capture */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
-                <Camera size={16} className="text-emerald-600" />
-                {tx("4. Soil Visual Evidence (Optional)")}
-              </h3>
-              <span className="text-[11px] font-semibold text-slate-400">
-                {tx("JPEG / PNG up to 10MB")}
-              </span>
-            </div>
-
-            {/* If camera is open */}
-            {cameraOpen ? (
-              <div className="mt-4">
-                <CameraCapture
-                  onCapture={handleFileSelection}
-                  onClose={() => setCameraOpen(false)}
-                />
-              </div>
-            ) : file && preview ? (
-              /* Attached Image Preview */
-              <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
-                <div className="flex items-center gap-4">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={preview}
-                    alt="Attached soil preview"
-                    className="h-20 w-20 rounded-xl object-cover border border-emerald-200 shadow-xs"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <p className="truncate text-sm font-bold text-slate-900">
-                      {file.name}
-                    </p>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      {(file.size / (1024 * 1024)).toFixed(2)} MB · {file.type}
-                    </p>
-                    <span className="inline-flex items-center gap-1 mt-1 text-[11px] font-bold text-emerald-700">
-                      <Check size={12} /> {tx("Ready for 224x224 CNN preprocessing")}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFile(null);
-                      setPreview("");
-                    }}
-                    className="rounded-xl border border-rose-200 bg-white p-2 text-rose-600 hover:bg-rose-50"
-                    title={tx("Remove attached image")}
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
-              </div>
-            ) : (
-              /* Drag & Drop or Camera Choice */
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 p-6 text-center hover:border-emerald-500 hover:bg-emerald-50/30 transition-all group"
-                >
-                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 group-hover:scale-105 transition-transform">
-                    <UploadCloud size={24} />
-                  </div>
-                  <p className="mt-2 text-xs font-bold text-slate-700">
-                    {tx("Upload Soil Photograph")}
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    {tx("Click to browse files")}
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setCameraOpen(true)}
-                  className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 p-6 text-center hover:border-emerald-500 hover:bg-emerald-50/30 transition-all group"
-                >
-                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-50 text-teal-600 group-hover:scale-105 transition-transform">
-                    <Camera size={24} />
-                  </div>
-                  <p className="mt-2 text-xs font-bold text-slate-700">
-                    {tx("Use Live Camera")}
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    {tx("Environment camera lens")}
-                  </p>
-                </button>
-              </div>
-            )}
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png"
-              className="hidden"
-              onChange={(e) => handleFileSelection(e.target.files?.[0])}
-            />
-            <input
-              ref={mobileCameraInputRef}
-              type="file"
-              accept="image/jpeg,image/png"
-              capture="environment"
-              className="hidden"
-              onChange={(e) => handleFileSelection(e.target.files?.[0])}
-            />
-            <div className="mt-2 flex justify-end">
-              <button
-                type="button"
-                onClick={() => mobileCameraInputRef.current?.click()}
-                className="text-[11px] font-semibold text-teal-700 hover:underline"
-              >
-                {tx("Or open native Android rear camera (capture=environment)")}
-              </button>
-            </div>
-          </div>
-
-          {/* Submission Bar */}
-          <div className="flex flex-col sm:flex-row gap-3 pt-2">
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-6 py-3.5 text-sm font-bold text-white shadow-md shadow-emerald-600/20 hover:from-emerald-700 hover:to-teal-700 transition-all disabled:opacity-50"
-            >
-              <Save size={18} />
-              <span>
-                {saving
-                  ? progress > 0
-                    ? `${tx("Uploading Image")} (${progress}%)...`
-                    : tx("Saving Assessment...")
-                  : tx("Save Soil Assessment & Generate Advisory")}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setValues(initialValues);
-                setFile(null);
-                setPreview("");
-                setErrors({});
-                setMessage("");
-                setSuccessRecordId(null);
-              }}
-              className="rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-all"
-            >
-              {tx("Reset")}
-            </button>
-          </div>
-        </div>
-
-        {/* Right Column: Real-Time AI Diagnostic & Crop Advisory (5 cols) */}
-        <div className="lg:col-span-5 space-y-6">
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm sticky top-28">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
-                  <Sparkles size={16} />
-                </div>
-                <div>
-                  <h3 className="font-bold text-slate-900 text-sm">
-                    {tx("Rule-Based Agronomic Advisory")}
-                  </h3>
-                  <p className="text-[11px] text-slate-400">
-                    {tx("Threshold heuristics & crop suitability (not ML probabilities)")}
-                  </p>
-                </div>
-              </div>
-              {evaluating && (
-                <span className="text-[10px] font-bold text-emerald-600 animate-pulse">
-                  {tx("Evaluating...")}
-                </span>
-              )}
-            </div>
-
-            {liveAdvisory && (
-              <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200/70 bg-emerald-50/50 px-3 py-2">
-                <button
-                  type="button"
-                  onClick={() => void speakAdvisory()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#174b35] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#103c2a]"
-                >
-                  {speaking ? <Square size={12} /> : <Volume2 size={14} />}
-                  <span>{speaking ? t("stop_audio") : t("listen_advisory")}</span>
-                </button>
-                <span className="text-[11px] font-medium text-emerald-800 truncate">
-                  {voiceNote || LANGUAGE_NAMES[lang]}
-                </span>
-              </div>
-            )}
-
-            {liveAdvisory ? (
-              <div className="mt-5 space-y-5">
-                {/* Composite Health Score Badge */}
-                <div className="rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 p-5 text-white shadow-md">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                      {tx("Soil Health Index (SHI)")}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
-                        liveAdvisory.rating_color === "emerald"
-                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                          : liveAdvisory.rating_color === "teal"
-                          ? "bg-teal-500/20 text-teal-300 border border-teal-500/30"
-                          : liveAdvisory.rating_color === "amber"
-                          ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                          : "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                      }`}
-                    >
-                      {translateTerm(liveAdvisory.rating)}
-                    </span>
-                  </div>
-
-                  <div className="mt-3 flex items-baseline gap-2">
-                    <span className="text-4xl font-extrabold tracking-tight text-white">
-                      {liveAdvisory.overall_shi}
-                    </span>
-                    <span className="text-slate-400 text-sm font-semibold">/ 100</span>
-                  </div>
-
-                  {/* Progress bar */}
-                  <div className="mt-3 h-2 w-full rounded-full bg-slate-700 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-500 ${
-                        liveAdvisory.rating_color === "emerald"
-                          ? "bg-emerald-500"
-                          : liveAdvisory.rating_color === "teal"
-                          ? "bg-teal-400"
-                          : liveAdvisory.rating_color === "amber"
-                          ? "bg-amber-400"
-                          : "bg-rose-500"
-                      }`}
-                      style={{ width: `${liveAdvisory.overall_shi}%` }}
-                    />
-                  </div>
-                </div>
-
-                {/* Specific Diagnostic Highlights */}
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                    {tx("Chemical Status Analysis")}
-                  </p>
-                  <div className="grid gap-2">
-                    {/* pH */}
-                    <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 text-xs">
-                      <div className="flex justify-between font-bold text-slate-800">
-                        <span>{tx("Soil Reaction")} (pH {liveAdvisory.parameters.ph.value})</span>
-                        <span
-                          className={`font-semibold ${
-                            liveAdvisory.parameters.ph.level === "optimal"
-                              ? "text-emerald-700"
-                              : liveAdvisory.parameters.ph.level === "warning"
-                              ? "text-amber-700"
-                              : "text-rose-700"
-                          }`}
-                        >
-                          {translateTerm(liveAdvisory.parameters.ph.status)}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-slate-600 leading-relaxed text-[11px]">
-                        {liveAdvisory.parameters.ph.advice}
-                      </p>
-                    </div>
-
-                    {/* Nitrogen */}
-                    <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 text-xs">
-                      <div className="flex justify-between font-bold text-slate-800">
-                        <span>{tx("Nitrogen (N)")} ({liveAdvisory.parameters.nitrogen.value} mg/kg)</span>
-                        <span
-                          className={`font-semibold ${
-                            liveAdvisory.parameters.nitrogen.level === "optimal"
-                              ? "text-emerald-700"
-                              : "text-rose-700"
-                          }`}
-                        >
-                          {translateTerm(liveAdvisory.parameters.nitrogen.status)}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-slate-600 leading-relaxed text-[11px]">
-                        {liveAdvisory.parameters.nitrogen.advice}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Recommended Crops Ranking */}
-                <div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                      {tx("Target Crop Suitability")}
-                    </p>
-                    <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[10px] font-bold">
-                      {(["all", "kharif", "rabi", "year-round"] as const).map((season) => (
+                  ) : (
+                    <div className="space-y-3">
+                      <textarea
+                        rows={5}
+                        value={shcText}
+                        onChange={(e) => setShcText(e.target.value)}
+                        placeholder={`Sample ID: GJ-VAD-2026-001\nAvailable Nitrogen (N): 280 kg/ha\nAvailable Phosphorus (P): 22 kg/ha\nAvailable Potassium (K): 190 kg/ha\nSoil pH: 7.2\nOrganic Carbon (OC): 0.60%\nSoil Moisture: 21%`}
+                        className="ss-input font-mono text-xs"
+                      />
+                      <div className="flex flex-wrap gap-2">
                         <button
-                          key={season}
                           type="button"
-                          onClick={() => setCropSeasonFilter(season)}
-                          className={`rounded-md px-2 py-0.5 capitalize transition-colors ${
-                            cropSeasonFilter === season
-                              ? "bg-white text-emerald-800 shadow-2xs"
-                              : "text-slate-500 hover:text-slate-800"
-                          }`}
+                          onClick={handleParseShc}
+                          className="ss-btn-tactile px-4 py-2 rounded-lg bg-[#174B35] hover:bg-[#1E6044] border border-[#25A56A]/40 text-[#E8EEE8] text-xs font-semibold"
                         >
-                          {season === "all" ? tx("All") : season === "kharif" ? tx("Kharif") : season === "rabi" ? tx("Rabi") : tx("Year-Round")}
+                          {tx("Fill Values Automatically", { hi: "मान स्वतः भरें" })}
                         </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="space-y-2.5">
-                    {liveAdvisory.crops
-                      .filter(
-                        (crop) =>
-                          cropSeasonFilter === "all" ||
-                          crop.season.toLowerCase().includes(cropSeasonFilter),
-                      )
-                      .slice(0, 3)
-                      .map((crop) => (
-                      <div
-                        key={crop.id}
-                        className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-2xs hover:border-emerald-300 transition-all"
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <span className="font-bold text-slate-900 text-sm">
-                              {translateTerm(crop.name)}
-                            </span>
-                            <span className="text-[11px] text-slate-400 ml-2">
-                              {translateTerm(crop.season)}
-                            </span>
-                          </div>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-                              crop.suitability_score >= 80
-                                ? "bg-emerald-100 text-emerald-800"
-                                : crop.suitability_score >= 60
-                                ? "bg-teal-100 text-teal-800"
-                                : "bg-amber-100 text-amber-800"
-                            }`}
-                          >
-                            {crop.suitability_score}% {tx("Match")}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[11px] text-slate-500 leading-normal">
-                          {crop.match_explanation || crop.description}
-                        </p>
-                        <div className="mt-2 rounded-lg bg-emerald-50/60 p-2 text-[11px] text-emerald-900 font-medium border border-emerald-100">
-                          <span className="font-bold text-emerald-950">{tx("Nutrient Plan")}: </span>
-                          {crop.fertilizer_plan}
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShcOpen(false);
+                            setShcSummary(null);
+                          }}
+                          className="px-3 py-2 rounded-lg bg-[#111B15] border border-[#29372D] text-xs font-semibold text-[#9BA99F] hover:text-[#E8EEE8]"
+                        >
+                          {tx("Close", { hi: "बंद करें" })}
+                        </button>
                       </div>
+                    </div>
+                  )}
+
+                  {shcSummary && (
+                    <div className="rounded-xl bg-[#123325] border border-[#25A56A]/35 p-3 text-xs text-[#E8EEE8]">
+                      {shcSummary}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* STEP 2: Measurements */}
+            {step === 1 && (
+              <div key="step-1" className="ss-card p-6 space-y-6 ss-fade-up">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-semibold text-[#E8EEE8]">
+                      {tx("Step 2 · Enter Your Lab Numbers", { hi: "चरण 2 · लैब रिपोर्ट के मान भरें" })}
+                    </h2>
+                    <p className="text-xs text-[#9BA99F] mt-1">
+                      {tx("Copy the six numbers from your soil test card below.", {
+                        hi: "अपने मृदा परीक्षण कार्ड से नीचे छह मान दर्ज करें।",
+                      })}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-[#9BA99F] mr-1">
+                      {tx("Try an example:", { hi: "उदाहरण आज़माएं:" })}
+                    </span>
+                    {QUICK_FILL_EXAMPLES.map((ex) => (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        onClick={() => setForm((prev) => ({ ...prev, ...ex.values }))}
+                        className="px-2.5 py-1 rounded-lg bg-[#17241C] hover:bg-[#1E2E24] border border-[#29372D] text-[11px] font-semibold text-[#C5A66A] transition-colors"
+                      >
+                        {ex.label}
+                      </button>
                     ))}
                   </div>
                 </div>
 
-                {/* Fertilizer Amendment Recommendation */}
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
-                    {tx("Calculated Fertilizer Application")} (kg/ha)
-                  </p>
-                  <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                    <div className="rounded-lg bg-white p-2 border border-slate-200/80">
-                      <span className="text-[10px] text-slate-400 block font-semibold">
-                        Urea (46% N)
-                      </span>
-                      <span className="font-extrabold text-slate-900 text-sm">
-                        {liveAdvisory.fertilizer_recommendations.recommended_urea_kg_ha}
-                      </span>
-                      <span className="text-[10px] text-slate-400 block">kg/ha</span>
+                {/* Essential Soil Nutrients */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C5A66A]">
+                      {tx("Essential Soil Nutrients", { hi: "मुख्य मिट्टी पोषक तत्व (NPK)" })}
+                    </h3>
+                    <span className="text-xs text-[#9BA99F] font-medium">mg/kg</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="rounded-xl border border-[#29372D] bg-[#17241C] p-4 space-y-1.5">
+                      <label htmlFor="nitrogen-input" className="block text-xs font-semibold text-[#E8EEE8]">
+                        {tx("Nitrogen (N)", { hi: "नाइट्रोजन (N)" })} <span className="text-[#E58A8A]">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="nitrogen-input"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.1"
+                          min={0}
+                          max={2000}
+                          value={form.nitrogen}
+                          onChange={(e) => setForm((prev) => ({ ...prev, nitrogen: e.target.value }))}
+                          placeholder="e.g. 135"
+                          className="ss-input pr-16 tabular-nums"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#9BA99F]">
+                          mg/kg
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#9BA99F]">
+                        {tx("Nitrogen — helps leaves grow green and healthy", { hi: "पत्तियों को हरा और मजबूत बनाता है" })}
+                      </p>
                     </div>
 
-                    <div className="rounded-lg bg-white p-2 border border-slate-200/80">
-                      <span className="text-[10px] text-slate-400 block font-semibold">
-                        DAP (46% P)
-                      </span>
-                      <span className="font-extrabold text-slate-900 text-sm">
-                        {liveAdvisory.fertilizer_recommendations.recommended_dap_kg_ha}
-                      </span>
-                      <span className="text-[10px] text-slate-400 block">kg/ha</span>
+                    <div className="rounded-xl border border-[#29372D] bg-[#17241C] p-4 space-y-1.5">
+                      <label htmlFor="phosphorus-input" className="block text-xs font-semibold text-[#E8EEE8]">
+                        {tx("Phosphorus (P)", { hi: "फॉस्फोरस (P)" })} <span className="text-[#E58A8A]">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="phosphorus-input"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.1"
+                          min={0}
+                          max={2000}
+                          value={form.phosphorus}
+                          onChange={(e) => setForm((prev) => ({ ...prev, phosphorus: e.target.value }))}
+                          placeholder="e.g. 45"
+                          className="ss-input pr-16 tabular-nums"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#9BA99F]">
+                          mg/kg
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#9BA99F]">
+                        {tx("Phosphorus — supports strong roots and flowering", { hi: "मजबूत जड़ों और फूलों के लिए आवश्यक" })}
+                      </p>
                     </div>
 
-                    <div className="rounded-lg bg-white p-2 border border-slate-200/80">
-                      <span className="text-[10px] text-slate-400 block font-semibold">
-                        MOP (60% K)
-                      </span>
-                      <span className="font-extrabold text-slate-900 text-sm">
-                        {liveAdvisory.fertilizer_recommendations.recommended_mop_kg_ha}
-                      </span>
-                      <span className="text-[10px] text-slate-400 block">kg/ha</span>
+                    <div className="rounded-xl border border-[#29372D] bg-[#17241C] p-4 space-y-1.5">
+                      <label htmlFor="potassium-input" className="block text-xs font-semibold text-[#E8EEE8]">
+                        {tx("Potassium (K)", { hi: "पोटाशियम (K)" })} <span className="text-[#E58A8A]">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="potassium-input"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.1"
+                          min={0}
+                          max={2000}
+                          value={form.potassium}
+                          onChange={(e) => setForm((prev) => ({ ...prev, potassium: e.target.value }))}
+                          placeholder="e.g. 110"
+                          className="ss-input pr-16 tabular-nums"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#9BA99F]">
+                          mg/kg
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#9BA99F]">
+                        {tx("Potassium — strengthens stems and drought resilience", { hi: "फसल को मजबूत व सूखा-सहनशील बनाता है" })}
+                      </p>
                     </div>
                   </div>
-                  {liveAdvisory.fertilizer_recommendations.application_schedule &&
-                    liveAdvisory.fertilizer_recommendations.application_schedule.length > 0 && (
-                      <div className="mt-3 space-y-1.5 border-t border-slate-200/80 pt-2.5">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                          {tx("Split Application Schedule")}
-                        </p>
-                        {liveAdvisory.fertilizer_recommendations.application_schedule.map((st) => (
-                          <div
-                            key={st.stage}
-                            className="rounded-lg bg-white px-2.5 py-1.5 border border-slate-200/70 text-[11px]"
-                          >
-                            <div className="flex justify-between font-bold text-slate-800">
-                              <span>{st.stage}</span>
-                              <span className="text-emerald-700">
-                                U {st.urea_kg_ha} · D {st.dap_kg_ha} · M {st.mop_kg_ha}
-                              </span>
-                            </div>
-                            <p className="text-[10px] text-slate-500 mt-0.5">{st.timing}</p>
-                          </div>
-                        ))}
+                </div>
+
+                {/* pH, Organic Matter & Moisture */}
+                <div className="space-y-3">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C5A66A]">
+                    {tx("Soil Balance & Moisture", { hi: "मिट्टी संतुलन और नमी" })}
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="rounded-xl border border-[#29372D] bg-[#17241C] p-4 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="ph-input" className="text-xs font-semibold text-[#E8EEE8]">
+                          {tx("Soil pH (0–14)", { hi: "मृदा pH (0–14)" })} <span className="text-[#E58A8A]">*</span>
+                        </label>
+                        {livePhStatus && <StatusBadge label={livePhStatus.label} tone={livePhStatus.tone} />}
                       </div>
-                    )}
+                      <div className="relative">
+                        <input
+                          id="ph-input"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.1"
+                          min={0}
+                          max={14}
+                          value={form.ph}
+                          onChange={(e) => setForm((prev) => ({ ...prev, ph: e.target.value }))}
+                          placeholder="e.g. 6.8"
+                          className="ss-input pr-12 tabular-nums"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#9BA99F]">
+                          pH
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#9BA99F]">
+                        {tx("Soil pH — controls how easily roots absorb nutrients", { hi: "जड़ों द्वारा पोषक तत्व लेने में मदद करता है" })}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl border border-[#29372D] bg-[#17241C] p-4 space-y-1.5">
+                      <label htmlFor="om-input" className="block text-xs font-semibold text-[#E8EEE8]">
+                        {tx("Organic Matter", { hi: "जैविक पदार्थ" })} <span className="text-[#E58A8A]">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="om-input"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.1"
+                          min={0}
+                          max={100}
+                          value={form.organic_matter}
+                          onChange={(e) => setForm((prev) => ({ ...prev, organic_matter: e.target.value }))}
+                          placeholder="e.g. 3.2"
+                          className="ss-input pr-10 tabular-nums"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#9BA99F]">
+                          %
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#9BA99F]">
+                        {tx("Natural compost & humus richness (ideal 2.5% or higher)", { hi: "प्राकृतिक खाद और मिट्टी की उर्वरता (आदर्श ≥ 2.5%)" })}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl border border-[#29372D] bg-[#17241C] p-4 space-y-1.5">
+                      <label htmlFor="moisture-input" className="block text-xs font-semibold text-[#E8EEE8]">
+                        {tx("Soil Moisture", { hi: "मिट्टी की नमी" })} <span className="text-[#E58A8A]">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="moisture-input"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.1"
+                          min={0}
+                          max={100}
+                          value={form.moisture}
+                          onChange={(e) => setForm((prev) => ({ ...prev, moisture: e.target.value }))}
+                          placeholder="e.g. 24"
+                          className="ss-input pr-10 tabular-nums"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#9BA99F]">
+                          %
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#9BA99F]">
+                        {tx("Water available in the soil for crops (ideal 18–35%)", { hi: "फसल की जड़ों के लिए उपलब्ध नमी (आदर्श 18–35%)" })}
+                      </p>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <div className="py-16 text-center">
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400 mx-auto mb-3">
-                  <FlaskConical size={26} />
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#29372D]">
+                  <button
+                    type="button"
+                    onClick={() => setStep(0)}
+                    className="ss-btn-tactile inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#17241C] hover:bg-[#1E2E24] border border-[#29372D] text-xs sm:text-sm font-semibold text-[#E8EEE8]"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>{tx("Back", { hi: "पीछे" })}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (validateStepTwo()) setStep(2);
+                    }}
+                    className="ss-btn-tactile inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#174B35] hover:bg-[#1E6044] border border-[#25A56A]/40 text-[#E8EEE8] text-xs sm:text-sm font-semibold"
+                  >
+                    <span>{tx("Next: Optional Photo & Review", { hi: "आगे: फ़ोटो और समीक्षा" })}</span>
+                    <ArrowRight className="w-4 h-4 text-[#C5A66A]" />
+                  </button>
                 </div>
-                <h4 className="font-bold text-slate-800 text-sm">
-                  {tx("Awaiting Soil Data Input")}
-                </h4>
-                <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto leading-relaxed">
-                  {tx("Enter macronutrients, pH, and organic matter or choose a preset to trigger rule-based evaluation and ML classification.")}
-                </p>
               </div>
             )}
 
-            {/* Trained ML Soil Fertility Classifier + SHAP TreeExplainer */}
-            <div className="mt-6 border-t border-slate-100 pt-5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Cpu size={16} className="text-emerald-700" />
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {tx("ML Soil Fertility Grade")} (HistGradientBoosting + SHAP)
-                  </h4>
-                </div>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                    (mlPrediction?.soil_fertility_prediction?.available ?? mlStatus?.soil_fertility_classifier?.available)
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-amber-100 text-amber-800"
-                  }`}
-                >
-                  {(mlPrediction?.soil_fertility_prediction?.available ?? mlStatus?.soil_fertility_classifier?.available)
-                    ? `v${mlPrediction?.soil_fertility_prediction?.model_version || mlStatus?.soil_fertility_classifier?.model_version || "1.0.0"}`
-                    : tx("Not Trained")}
-                </span>
-              </div>
-
-              {mlPrediction?.soil_fertility_prediction?.available && mlPrediction.soil_fertility_prediction.prediction ? (
-                <div className="mt-3 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 text-xs space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-800">
-                      {tx("ML Soil Fertility Grade")}:{" "}
-                      <span className="text-emerald-800">{translateTerm(mlPrediction.soil_fertility_prediction.prediction)}</span>
-                    </span>
-                    <span className="font-bold text-emerald-700">
-                      {Math.round((mlPrediction.soil_fertility_prediction.confidence || 0) * 100)}%
-                    </span>
-                  </div>
-
-                  {mlPrediction.soil_fertility_prediction.probabilities && (
-                    <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-                      {Object.entries(mlPrediction.soil_fertility_prediction.probabilities).map(([cls, prob]) => (
-                        <div key={cls} className="rounded-lg bg-white/80 px-2 py-1 border border-emerald-100 text-center">
-                          <span className="block truncate font-semibold text-slate-600">{translateTerm(cls)}</span>
-                          <span className="font-bold text-slate-900">{Math.round(prob * 100)}%</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {mlExplanation?.available && mlExplanation.soil_fertility_explanation && (
-                    <div className="pt-2 border-t border-emerald-100 space-y-1.5">
-                      <p className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
-                        {tx("TreeSHAP Feature Attributions")} (shap v{mlExplanation.shap_version || "0.54"})
-                      </p>
-                      {mlExplanation.soil_fertility_explanation.top_drivers.map((drv) => {
-                        const pct = Math.min(
-                          100,
-                          Math.round((mlExplanation.soil_fertility_explanation?.normalized_importance[drv.feature] || 0) * 100),
-                        );
-                        const positive = drv.shap_value >= 0;
-                        return (
-                          <div key={drv.feature} className="space-y-0.5 text-[11px]">
-                            <div className="flex justify-between font-medium">
-                              <span className="capitalize text-slate-700">{drv.feature.replace("_", " ")}</span>
-                              <span className={positive ? "font-bold text-emerald-700" : "font-bold text-rose-600"}>
-                                {positive ? "+" : ""}
-                                {drv.shap_value.toFixed(3)} log-odds ({pct}%)
-                              </span>
-                            </div>
-                            <div className="h-1.5 w-full rounded-full bg-white overflow-hidden border border-slate-100">
-                              <div
-                                className={`h-full rounded-full ${positive ? "bg-emerald-500" : "bg-rose-400"}`}
-                                style={{ width: `${Math.max(4, pct)}%` }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="mt-2 text-[11px] text-slate-500">
-                  Enter soil N, P, K, pH, and Organic Matter values to compute ML Soil Fertility &amp; SHAP attributions.
-                </p>
-              )}
-            </div>
-
-            {/* Strictly Separate ML Gradient-Boosted NPK Classification Panel */}
-            <div className="mt-6 border-t border-slate-100 pt-5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Cpu size={16} className="text-indigo-600" />
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {tx("ML NPK Classifier (GradientBoosting)")}
-                  </h4>
-                </div>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                    (mlPrediction?.available ?? mlStatus?.available)
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-amber-100 text-amber-800"
-                  }`}
-                >
-                  {(mlPrediction?.available ?? mlStatus?.available)
-                    ? `v${mlPrediction?.model_version || mlStatus?.model_version || "1.0.0"}`
-                    : tx("Not Trained")}
-                </span>
-              </div>
-
-              {mlPrediction?.available && mlPrediction.predictions ? (
-                <div className="mt-3 space-y-2">
-                  {(
-                    [
-                      ["Nitrogen", mlPrediction.predictions.nitrogen_status],
-                      ["Phosphorus", mlPrediction.predictions.phosphorus_status],
-                      ["Potassium", mlPrediction.predictions.potassium_status],
-                    ] as const
-                  ).map(([label, pred]) => (
-                    <div
-                      key={label}
-                      className="flex items-center justify-between rounded-xl border border-indigo-100 bg-indigo-50/40 px-3 py-2 text-xs"
-                    >
-                      <span className="font-bold text-slate-800">{label}</span>
-                      <div className="text-right">
-                        <span className="font-bold text-indigo-800">
-                          {pred.classification}
-                        </span>
-                        {pred.probabilities && (
-                          <span className="ml-2 text-[10px] text-slate-500">
-                            (
-                            {Math.round(
-                              (pred.probabilities[pred.classification] ?? 0) * 100,
-                            )}
-                            % conf.)
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="mt-3 space-y-2.5 rounded-xl border border-amber-200/80 bg-amber-50/60 p-3 text-[11px] text-amber-900">
-                  <div>
-                    <p className="font-bold">
-                      {mlPrediction?.status ||
-                        mlStatus?.status ||
-                        "NOT_TRAINED: INSUFFICIENT_VALIDATED_LABELS"}
-                    </p>
-                    <p className="mt-1 text-amber-800 leading-relaxed">
-                      {mlPrediction?.message ||
-                        mlStatus?.reason ||
-                        "No trained direct classifier is available; see validated concentration regression & rule-based outputs."}
-                    </p>
-                  </div>
-
-                  {mlPrediction?.npk_regression?.available && mlPrediction.npk_regression.nutrients && (
-                    <div className="rounded-lg border border-indigo-200 bg-white p-2.5 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold uppercase tracking-wide text-indigo-800">
-                          {tx("Path B/C: ML Regression + Agronomic Thresholds")}
-                        </span>
-                        <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-bold text-indigo-800">
-                          v{mlPrediction.npk_regression.model_version || "1.0.0"}
-                        </span>
-                      </div>
-
-                      {mlPrediction.npk_regression.ood_detected &&
-                        mlPrediction.npk_regression.ood_warnings &&
-                        mlPrediction.npk_regression.ood_warnings.length > 0 && (
-                          <div className="rounded border border-amber-300 bg-amber-50 p-2 text-[10px] text-amber-900">
-                            <p className="font-bold">Out-of-Distribution / Uncertainty Notice</p>
-                            <p className="mt-0.5">{mlPrediction.npk_regression.ood_warnings[0]}</p>
-                          </div>
-                        )}
-
-                      <div className="space-y-1.5">
-                        {(["nitrogen", "phosphorus", "potassium"] as const).map((nutrient) => {
-                          const item = mlPrediction.npk_regression?.nutrients?.[nutrient];
-                          if (!item) return null;
-                          const st = item.threshold_interpretation?.status;
-                          const badgeCls =
-                            st === "Deficient"
-                              ? "bg-rose-100 text-rose-800"
-                              : st === "Excessive"
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-emerald-100 text-emerald-800";
-                          return (
-                            <div
-                              key={nutrient}
-                              className="rounded-lg border border-slate-200 bg-slate-50/70 p-2 text-[10px] space-y-1"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-bold capitalize text-slate-900">
-                                  {translateTerm(nutrient === "nitrogen" ? "Nitrogen (N)" : nutrient === "phosphorus" ? "Phosphorus (P)" : "Potassium (K)")}
-                                </span>
-                                {item.available && st ? (
-                                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeCls}`}>
-                                    {translateTerm(st)}
-                                  </span>
-                                ) : (
-                                  <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                                    Withheld (Low R²)
-                                  </span>
-                                )}
-                              </div>
-                              {item.available ? (
-                                <>
-                                  <div className="flex items-center justify-between text-slate-700">
-                                    <span className="font-semibold">
-                                      Est. {item.predicted_concentration} {item.unit}
-                                    </span>
-                                    {item.prediction_interval_80pct && (
-                                      <span className="text-slate-500">
-                                        80% PI: {item.prediction_interval_80pct.lower}–{item.prediction_interval_80pct.upper} {item.unit}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <p className="text-slate-500 leading-snug">{item.lab_method}</p>
-                                  {item.limitations && item.limitations[0] && (
-                                    <p className="text-[9px] text-slate-400 leading-snug">{item.limitations[0]}</p>
-                                  )}
-                                </>
-                              ) : (
-                                <p className="text-slate-500 leading-snug">{item.reason}</p>
-                              )}
-                            </div>
-                          );
+            {/* STEP 3: Camera-Ready Photo & Review */}
+            {step === 2 && (
+              <div key="step-2" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start ss-fade-up">
+                <div className="lg:col-span-7 ss-card p-6 space-y-5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h2 className="text-lg font-semibold text-[#E8EEE8]">
+                        {tx("Step 3 · Add a Soil Photo (Optional)", {
+                          hi: "चरण 3 · मिट्टी की फ़ोटो जोड़ें (वैकल्पिक)",
                         })}
-                      </div>
-                    </div>
-                  )}
-
-                  {mlPrediction?.rule_based_fallback && (
-                    <div className="rounded-lg border border-amber-200 bg-white/80 p-2.5 space-y-1.5">
-                      <p className="text-[10px] font-bold uppercase tracking-wide text-amber-800">
-                        {tx("Rule-Based NPK Fallback (Not ML)")} — {mlPrediction.rule_based_fallback.unit}
+                      </h2>
+                      <p className="text-xs text-[#9BA99F] mt-1 leading-relaxed">
+                        {tx("Adding a photo enables automatic lighting & soil focus adjustment plus a Smart Photo Soil Check.", {
+                          hi: "फ़ोटो जोड़ने से स्वचालित रोशनी संतुलन और स्मार्ट फ़ोटो जांच जुड़ती है।",
+                        })}
                       </p>
-                      <div className="grid grid-cols-3 gap-1.5 text-center">
-                        {(
-                          [
-                            ["N", mlPrediction.rule_based_fallback.assessments.nitrogen_status],
-                            ["P", mlPrediction.rule_based_fallback.assessments.phosphorus_status],
-                            ["K", mlPrediction.rule_based_fallback.assessments.potassium_status],
-                          ] as const
-                        ).map(([sym, item]) => (
-                          <div key={sym} className="rounded bg-amber-50 px-1.5 py-1 border border-amber-100">
-                            <span className="block text-[10px] font-bold text-slate-600">{sym}</span>
-                            <span className="block font-bold text-amber-900">
-                              {translateTerm(item.classification)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
                     </div>
+                    <StatusBadge label={tx("Optional", { hi: "वैकल्पिक" })} tone="neutral" />
+                  </div>
+
+                  {/* Daylight Tip Card */}
+                  <div className="rounded-xl bg-[#123325]/60 border border-[#25A56A]/30 px-4 py-3 flex items-center gap-2.5 text-xs text-[#E8EEE8]">
+                    <Sun className="w-4 h-4 text-[#C5A66A] shrink-0" />
+                    <span className="font-medium">
+                      {tx("Tip: Take the photo in daylight without harsh shadows.", {
+                        hi: "सुझाव: बिना तेज़ छाया के दिन की रोशनी में स्पष्ट फ़ोटो लें।",
+                      })}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCameraOpen(false)}
+                      className={`ss-btn-tactile px-3.5 py-2 rounded-lg text-xs font-semibold border ${
+                        !cameraOpen
+                          ? "bg-[#174B35] text-[#E8EEE8] border-[#25A56A]/45"
+                          : "bg-[#17241C] text-[#9BA99F] border-[#29372D]"
+                      }`}
+                    >
+                      {tx("Choose Photo File", { hi: "फ़ोटो फ़ाइल चुनें" })}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCameraOpen(true)}
+                      className={`ss-btn-tactile px-3.5 py-2 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 ${
+                        cameraOpen
+                          ? "bg-[#174B35] text-[#E8EEE8] border-[#25A56A]/45"
+                          : "bg-[#17241C] text-[#9BA99F] border-[#29372D]"
+                      }`}
+                    >
+                      <Camera className="w-3.5 h-3.5 text-[#C5A66A]" />
+                      <span>{tx("Take Live Photo", { hi: "कैमरे से फ़ोटो लें" })}</span>
+                    </button>
+                  </div>
+
+                  {cameraOpen ? (
+                    <CameraPanel
+                      onCapture={handleSelectPhoto}
+                      onClose={() => setCameraOpen(false)}
+                    />
+                  ) : (
+                    <UploadPanel
+                      file={photoFile}
+                      previewUrl={photoPreviewUrl}
+                      onSelectFile={handleSelectPhoto}
+                      onRemoveFile={handleRemovePhoto}
+                      title={tx("Drop or tap to add a soil photo", {
+                        hi: "मिट्टी की फ़ोटो जोड़ने के लिए टैप करें",
+                      })}
+                      subtitle="JPEG or PNG · Max 10 MB"
+                      hint={tx("Take the photo in daylight without harsh shadows", {
+                        hi: "दिन की प्राकृतिक रोशनी में लें",
+                      })}
+                    />
                   )}
                 </div>
-              )}
+
+                {/* Review Summary & Submit */}
+                <div className="lg:col-span-5 ss-card p-6 space-y-5 bg-[#17241C]">
+                  <div>
+                    <h3 className="text-base font-semibold text-[#E8EEE8]">
+                      {tx("Confirm Your Numbers", { hi: "अपने मानों की पुष्टि करें" })}
+                    </h3>
+                    <p className="text-xs text-[#9BA99F] mt-1">
+                      {tx("Source: Your Lab Report", { hi: "स्रोत: आपकी लैब रिपोर्ट" })}
+                    </p>
+                  </div>
+
+                  <dl className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="rounded-lg bg-[#0D1410] border border-[#29372D] p-3">
+                      <dt className="text-[#9BA99F]">Sample ID</dt>
+                      <dd className="font-mono font-semibold text-[#C5A66A] mt-0.5 truncate tabular-nums">{form.sample_code}</dd>
+                    </div>
+                    <div className="rounded-lg bg-[#0D1410] border border-[#29372D] p-3">
+                      <dt className="text-[#9BA99F]">Field Name</dt>
+                      <dd className="font-semibold text-[#E8EEE8] mt-0.5 truncate">{form.farm_field || "—"}</dd>
+                    </div>
+                    <div className="rounded-lg bg-[#0D1410] border border-[#29372D] p-3">
+                      <dt className="text-[#9BA99F]">Nitrogen (N)</dt>
+                      <dd className="font-semibold text-[#E8EEE8] mt-0.5 tabular-nums">{form.nitrogen} mg/kg</dd>
+                    </div>
+                    <div className="rounded-lg bg-[#0D1410] border border-[#29372D] p-3">
+                      <dt className="text-[#9BA99F]">Phosphorus (P)</dt>
+                      <dd className="font-semibold text-[#E8EEE8] mt-0.5 tabular-nums">{form.phosphorus} mg/kg</dd>
+                    </div>
+                    <div className="rounded-lg bg-[#0D1410] border border-[#29372D] p-3">
+                      <dt className="text-[#9BA99F]">Potassium (K)</dt>
+                      <dd className="font-semibold text-[#E8EEE8] mt-0.5 tabular-nums">{form.potassium} mg/kg</dd>
+                    </div>
+                    <div className="rounded-lg bg-[#0D1410] border border-[#29372D] p-3">
+                      <dt className="text-[#9BA99F]">pH / OM / Moisture</dt>
+                      <dd className="font-semibold text-[#E8EEE8] mt-0.5 tabular-nums">
+                        {form.ph} · {form.organic_matter}% · {form.moisture}%
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="rounded-xl bg-[#123325]/60 border border-[#25A56A]/30 p-3.5 text-xs text-[#C7D4C9] flex items-start gap-2">
+                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#25A56A]" />
+                    <span>
+                      {tx("We will match your lab values against healthy soil targets to build your fertilizer schedule and crop list.", {
+                        hi: "हम आपके मानों का मिलान कर उर्वरक अनुसूची और फसल सूची तैयार करेंगे।",
+                      })}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setStep(1)}
+                      disabled={submitting}
+                      className="px-4 py-2.5 rounded-xl bg-[#111B15] border border-[#29372D] text-xs font-semibold text-[#E8EEE8] hover:bg-[#1A2920] disabled:opacity-60"
+                    >
+                      {tx("Edit Values", { hi: "मान बदलें" })}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSubmitAssessment()}
+                      disabled={submitting}
+                      className="ss-btn-tactile flex-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#C5A66A] hover:bg-[#D2B67E] text-[#090E0B] text-sm font-bold disabled:opacity-60"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      <span>
+                        {submitting
+                          ? tx("Building Your Plan...", { hi: "योजना तैयार हो रही है..." })
+                          : tx("Get My Soil Plan", { hi: "मृदा योजना प्राप्त करें" })}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* STEP 4: Results */}
+            {step === 3 && advisory && (
+              <div key="step-3" className="space-y-5 ss-fade-up">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#6BD49E] bg-[#123325] border border-[#25A56A]/35 px-3.5 py-1.5 rounded-full">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{tx("Saved to your farm history", { hi: "आपके खेत के इतिहास में सहेजा गया" })}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={resetAll}
+                      className="ss-btn-tactile inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#17241C] border border-[#29372D] hover:bg-[#1E2E24] text-xs font-semibold text-[#E8EEE8]"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-[#C5A66A]" />
+                      <span>{tx("Check Another Field", { hi: "दूसरा खेत जांचें" })}</span>
+                    </button>
+                    <Link
+                      href="/records"
+                      className="ss-btn-tactile inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#174B35] hover:bg-[#1E6044] border border-[#25A56A]/35 text-[#E8EEE8] text-xs font-semibold"
+                    >
+                      <span>{tx("Past Reports", { hi: "पिछली रिपोर्ट" })}</span>
+                    </Link>
+                  </div>
+                </div>
+
+                <SoilReportView
+                  recordId={savedRecord?.id}
+                  sampleCode={savedRecord?.sample_code || form.sample_code}
+                  farmField={savedRecord?.farm_field || form.farm_field}
+                  advisory={advisory}
+                  mlPrediction={mlPrediction}
+                  fullAssessment={fullAssessment}
+                  measurements={{
+                    nitrogen: parsedNumbers.n,
+                    phosphorus: parsedNumbers.p,
+                    potassium: parsedNumbers.k,
+                    ph: parsedNumbers.ph,
+                    organic_matter: parsedNumbers.om,
+                    moisture: parsedNumbers.moisture,
+                  }}
+                  speaking={speaking}
+                  voiceNote={voiceNote}
+                  spokenScript={spokenScript}
+                  onToggleSpeak={() => void handleToggleSpeak()}
+                />
+              </div>
+            )}
+          </div>
+        ) : (
+          /* SMART PHOTO SOIL CHECK WORKFLOW */
+          <div className="space-y-6 ss-fade-up">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-5 ss-card p-6 space-y-5">
+                <div>
+                  <h2 className="text-lg font-semibold text-[#E8EEE8]">
+                    {tx("Smart Photo Soil Check", { hi: "स्मार्ट फ़ोटो मृदा जांच" })}
+                  </h2>
+                  <p className="text-xs text-[#9BA99F] mt-1 leading-relaxed">
+                    {tx("Upload a clear daylight photo of soil to check texture feel, or snap a crop leaf to look for visible nutrient signs.", {
+                      hi: "बनावट जानने के लिए मिट्टी की फ़ोटो या पोषक संकेतों के लिए फसल की पत्ती की फ़ोटो अपलोड करें।",
+                    })}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScreenTarget("soil");
+                      setScreenResult(null);
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      screenTarget === "soil"
+                        ? "bg-[#174B35] text-[#E8EEE8] border-[#25A56A]/45"
+                        : "bg-[#17241C] text-[#9BA99F] border-[#29372D] hover:text-[#E8EEE8]"
+                    }`}
+                  >
+                    <Sprout className={`w-4 h-4 mb-1 ${screenTarget === "soil" ? "text-[#C5A66A]" : "text-[#25A56A]"}`} />
+                    <span className="block text-xs font-semibold text-[#E8EEE8]">{tx("Soil Surface", { hi: "मिट्टी की सतह" })}</span>
+                    <span className="block text-[11px] mt-0.5 text-[#9BA99F]">
+                      Texture & humus sign
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScreenTarget("foliar");
+                      setScreenResult(null);
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      screenTarget === "foliar"
+                        ? "bg-[#174B35] text-[#E8EEE8] border-[#25A56A]/45"
+                        : "bg-[#17241C] text-[#9BA99F] border-[#29372D] hover:text-[#E8EEE8]"
+                    }`}
+                  >
+                    <Leaf className={`w-4 h-4 mb-1 ${screenTarget === "foliar" ? "text-[#C5A66A]" : "text-[#25A56A]"}`} />
+                    <span className="block text-xs font-semibold text-[#E8EEE8]">{tx("Crop Leaf", { hi: "फसल की पत्ती" })}</span>
+                    <span className="block text-[11px] mt-0.5 text-[#9BA99F]">
+                      Leaf nutrient signs
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setScreenCameraOpen(false)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                      !screenCameraOpen
+                        ? "bg-[#174B35] text-[#E8EEE8] border-[#25A56A]/45"
+                        : "bg-[#17241C] text-[#9BA99F] border-[#29372D]"
+                    }`}
+                  >
+                    {tx("Upload Photo", { hi: "फ़ोटो चुनें" })}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScreenCameraOpen(true)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 ${
+                      screenCameraOpen
+                        ? "bg-[#174B35] text-[#E8EEE8] border-[#25A56A]/45"
+                        : "bg-[#17241C] text-[#9BA99F] border-[#29372D]"
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#C5A66A]" />
+                    <span>{tx("Live Camera", { hi: "कैमरा" })}</span>
+                  </button>
+                </div>
+
+                {screenCameraOpen ? (
+                  <CameraPanel
+                    onCapture={handleSelectScreenFile}
+                    onClose={() => setScreenCameraOpen(false)}
+                  />
+                ) : (
+                  <UploadPanel
+                    file={screenFile}
+                    previewUrl={screenPreviewUrl}
+                    onSelectFile={handleSelectScreenFile}
+                    onRemoveFile={() => {
+                      if (screenPreviewUrl) URL.revokeObjectURL(screenPreviewUrl);
+                      setScreenFile(null);
+                      setScreenPreviewUrl(null);
+                      setScreenResult(null);
+                    }}
+                    title={
+                      screenTarget === "foliar"
+                        ? tx("Select or drop a crop leaf photo", { hi: "फसल की पत्ती की फ़ोटो चुनें" })
+                        : tx("Select or drop a soil photo", { hi: "मिट्टी की फ़ोटो चुनें" })
+                    }
+                    hint={tx("Take the photo in daylight without harsh shadows", {
+                      hi: "दिन की प्राकृतिक रोशनी में लें",
+                    })}
+                  />
+                )}
+
+                <button
+                  type="button"
+                  disabled={!screenFile || screening}
+                  onClick={() => void handleRunPhotoScreen()}
+                  className="ss-btn-tactile w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#C5A66A] hover:bg-[#D2B67E] text-[#090E0B] text-sm font-bold disabled:opacity-50"
+                >
+                  <Microscope className="w-4 h-4" />
+                  <span>
+                    {screening
+                      ? tx("Checking Photo...", { hi: "फ़ोटो जांच हो रही है..." })
+                      : tx("Run Smart Photo Check", { hi: "स्मार्ट फ़ोटो जांच चलाएं" })}
+                  </span>
+                </button>
+              </div>
+
+              <div className="lg:col-span-7 space-y-5">
+                {screening ? (
+                  <LoadingSkeleton variant="form" />
+                ) : screenResult ? (
+                  <div className="ss-card p-6 space-y-5">
+                    <ImageViewer
+                      stages={photoScreenStages}
+                      title={tx("Smart Photo Inspection", { hi: "स्मार्ट फ़ोटो विश्लेषण" })}
+                      subtitle={`${screenResult.width}×${screenResult.height}px`}
+                    />
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                      {screenResult.cnn_soil_classification?.available && (
+                        <div className="rounded-xl border border-[#29372D] bg-[#17241C] p-4 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#C5A66A]">AI Soil Texture Scan</span>
+                            <StatusBadge label="SoilSense AI" tone="ml" />
+                          </div>
+                          <p className="text-xl font-bold text-[#E8EEE8]">
+                            {screenResult.cnn_soil_classification.prediction}
+                          </p>
+                          {typeof screenResult.cnn_soil_classification.confidence === "number" && (
+                            <p className="text-xs text-[#9BA99F] tabular-nums">
+                              Confidence:{" "}
+                              <strong className="text-[#E8EEE8]">{Math.round(screenResult.cnn_soil_classification.confidence * 100)}%</strong>
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {screenResult.foliar_npk_classification?.available && (
+                        <div className="rounded-xl border border-[#29372D] bg-[#17241C] p-4 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#C5A66A]">Leaf Check Result</span>
+                            <StatusBadge label="SoilSense AI" tone="ml" />
+                          </div>
+                          <p className="text-xl font-bold text-[#E8EEE8]">
+                            {translateTerm(screenResult.foliar_npk_classification.prediction || "")}
+                          </p>
+                          {typeof screenResult.foliar_npk_classification.confidence === "number" && (
+                            <p className="text-xs text-[#9BA99F] tabular-nums">
+                              Confidence:{" "}
+                              <strong className="text-[#E8EEE8]">{Math.round(screenResult.foliar_npk_classification.confidence * 100)}%</strong>
+                            </p>
+                          )}
+                          {screenResult.foliar_npk_classification.agronomic_guidance && (
+                            <p className="text-xs text-[#C7D4C9] pt-1">
+                              {screenResult.foliar_npk_classification.agronomic_guidance.recommended_action}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="rounded-xl border border-[#29372D] bg-[#17241C] p-4 space-y-1.5">
+                        <span className="text-xs font-semibold text-[#C5A66A]">Soil Surface Notes</span>
+                        <p className="text-sm font-semibold text-[#E8EEE8]">
+                          {screenResult.visual_analysis.texture.estimated_class}
+                        </p>
+                        <p className="text-xs text-[#9BA99F]">
+                          {screenResult.visual_analysis.soil_tone.organic_matter_visual_indicator} · Lighting:{" "}
+                          {screenResult.visual_analysis.texture.illumination}
+                        </p>
+                      </div>
+                    </div>
+
+                    <details className="rounded-xl bg-[#17241C] border border-[#29372D] px-4 py-3 group">
+                      <summary className="cursor-pointer list-none flex items-center justify-between text-xs font-semibold text-[#9BA99F] hover:text-[#E8EEE8]">
+                        <span>{tx("Technical Details (For Agronomists)", { hi: "तकनीकी विवरण (कृषि विशेषज्ञों के लिए)" })}</span>
+                        <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
+                      </summary>
+                      <p className="text-xs text-[#9BA99F] mt-2 leading-relaxed">{screenResult.scientific_note}</p>
+                    </details>
+                  </div>
+                ) : (
+                  <div className="ss-card p-8 sm:p-10 text-center space-y-3 bg-[#111B15]">
+                    <div className="w-12 h-12 rounded-xl bg-[#174B35]/70 border border-[#25A56A]/30 text-[#C5A66A] flex items-center justify-center mx-auto">
+                      <Microscope className="w-6 h-6" />
+                    </div>
+                    <h3 className="text-base font-semibold text-[#E8EEE8]">
+                      {tx("Smart Photo Preview", { hi: "स्मार्ट फ़ोटो पूर्वावलोकन" })}
+                    </h3>
+                    <p className="text-xs text-[#9BA99F] max-w-md mx-auto leading-relaxed">
+                      {tx(
+                        "Add a photo on the left to see automatic lighting & soil focus adjustment along with our Soil Focus Map.",
+                        {
+                          hi: "स्वचालित रोशनी संतुलन और मिट्टी फ़ोकस मानचित्र देखने के लिए बाईं ओर फ़ोटो जोड़ें।",
+                        },
+                      )}
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      </form>
-      )}
+        )}
+      </div>
+
+      <Toast
+        message={toast?.message ?? null}
+        tone={toast?.tone}
+        onClose={() => setToast(null)}
+      />
     </DashboardLayout>
+  );
+}
+
+export default function AnalysisPage() {
+  return (
+    <Suspense
+      fallback={
+        <DashboardLayout title="Soil Check">
+          <LoadingSkeleton variant="form" />
+        </DashboardLayout>
+      }
+    >
+      <AnalysisWorkspace />
+    </Suspense>
   );
 }

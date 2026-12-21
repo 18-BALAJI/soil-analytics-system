@@ -1,250 +1,222 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Camera, Check, RotateCcw, X } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { AlertCircle, Camera, RefreshCw, X } from "lucide-react";
 
-export default function CameraCapture({
-  onCapture,
-  onClose,
-}: {
+interface CameraCaptureProps {
   onCapture: (file: File) => void;
-  onClose: () => void;
-}) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const [active, setActive] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [capturedUrl, setCapturedUrl] = useState("");
-  const [capturedFile, setCapturedFile] = useState<File | null>(null);
-  const [error, setError] = useState("");
-  const [ready, setReady] = useState(false);
+  onClose?: () => void;
+}
 
-  const stopStream = () => {
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-    setActive(false);
+export default function CameraCapture({ onCapture, onClose }: CameraCaptureProps) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
+  const [status, setStatus] = useState<"initializing" | "active" | "error">("initializing");
+  const [errorMessage, setErrorMessage] = useState("");
+  const [capturedPreview, setCapturedPreview] = useState<string | null>(null);
+
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
   };
 
-  useEffect(() => stopStream, []);
-
   useEffect(() => {
-    if (!active || !videoRef.current || !streamRef.current) return;
-    const video = videoRef.current;
-    video.srcObject = streamRef.current;
-    const markReady = () => setReady(video.readyState >= 2);
-    video.addEventListener("loadedmetadata", markReady);
-    video.addEventListener("canplay", markReady);
-    void video.play().catch(() => {
-      setError("The live preview could not start. Please check camera permissions.");
-    });
-    return () => {
-      video.removeEventListener("loadedmetadata", markReady);
-      video.removeEventListener("canplay", markReady);
-    };
-  }, [active]);
+    let cancelled = false;
 
-  useEffect(() => {
-    if (capturedUrl) return () => URL.revokeObjectURL(capturedUrl);
-  }, [capturedUrl]);
+    const startCamera = async () => {
+      stopCamera();
+      setStatus("initializing");
+      setErrorMessage("");
 
-  async function startCamera() {
-    setError("");
-    setReady(false);
-    setLoading(true);
-    if (typeof window !== "undefined" && !window.isSecureContext) {
-      setError("Camera access requires HTTPS or localhost.");
-      setLoading(false);
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setError("This browser does not support live camera access. Use file upload fallback.");
-      setLoading(false);
-      return;
-    }
-
-    stopStream();
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" } },
-        audio: false,
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        if (!cancelled) {
+          setStatus("error");
+          setErrorMessage(
+            "Camera API requires HTTPS or localhost. Use the rear camera button below or upload an image file.",
+          );
+        }
+        return;
       }
-      setActive(true);
-    } catch (cause) {
-      if (cause instanceof DOMException && cause.name === "NotAllowedError") {
-        setError("Camera permission was denied. Allow camera access or upload an image file.");
-      } else if (cause instanceof DOMException && cause.name === "NotReadableError") {
-        setError("The camera is already in use by another application.");
-      } else {
-        setError("Unable to initialize camera. Check browser permissions and try again.");
-      }
-    } finally {
-      setLoading(false);
-    }
-  }
 
-  function capturePhoto() {
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    if (
-      !video ||
-      !canvas ||
-      !active ||
-      !ready ||
-      video.readyState < 2 ||
-      video.videoWidth < 1 ||
-      video.videoHeight < 1
-    ) {
-      setError("The camera preview is not ready yet. Wait a moment and try again.");
-      return;
-    }
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const context = canvas.getContext("2d");
-    if (!context) {
-      setError("Unable to process the camera frame.");
-      return;
-    }
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) {
-          setError("The captured photograph was invalid. Please try again.");
+      try {
+        const mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 1280 },
+            height: { ideal: 960 },
+          },
+          audio: false,
+        });
+
+        if (cancelled) {
+          mediaStream.getTracks().forEach((t) => t.stop());
           return;
         }
-        setCapturedUrl(URL.createObjectURL(blob));
-        stopStream();
-        const file = new File(
-          [blob],
-          `soil-capture-${Date.now()}.jpg`,
-          { type: "image/jpeg" },
-        );
-        setCapturedFile(file);
+
+        streamRef.current = mediaStream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = mediaStream;
+          await videoRef.current.play();
+        }
+        setStatus("active");
+      } catch (err: unknown) {
+        if (cancelled) return;
+        setStatus("error");
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Camera access denied or no camera detected on this device.";
+        setErrorMessage(msg);
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      void startCamera();
+    }, 0);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      stopCamera();
+    };
+  }, [facingMode]);
+
+  const handleCapture = () => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas) return;
+
+    const width = video.videoWidth || 1280;
+    const height = video.videoHeight || 960;
+    canvas.width = width;
+    canvas.height = height;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.drawImage(video, 0, 0, width, height);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+    setCapturedPreview(dataUrl);
+
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const file = new File([blob], `soil-capture-${Date.now()}.jpg`, {
+          type: "image/jpeg",
+        });
+        stopCamera();
+        onCapture(file);
       },
       "image/jpeg",
       0.92,
     );
-  }
+  };
 
-  function useCapturedPhoto() {
-    if (!capturedFile) {
-      setError("No valid captured photograph is available.");
-      return;
-    }
-    onCapture(capturedFile);
-  }
-
-  function retake() {
-    if (capturedUrl) URL.revokeObjectURL(capturedUrl);
-    setCapturedUrl("");
-    setCapturedFile(null);
-    setError("");
-    void startCamera();
-  }
-
-  function closeCamera() {
-    stopStream();
-    onClose();
-  }
+  const handleRetake = () => {
+    setCapturedPreview(null);
+    setFacingMode((prev) => prev);
+  };
 
   return (
-    <div className="rounded-2xl border border-slate-700 bg-slate-900 p-4 text-white shadow-2xl">
-      <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-2.5">
-        <div className="flex items-center gap-2">
-          <Camera size={18} className="text-emerald-400" />
-          <span className="text-sm font-bold tracking-tight">Live Soil Camera</span>
+    <div className="bg-[#090E0B] text-[#E8EEE8] rounded-xl overflow-hidden border border-[#29372D] shadow-lg">
+      <div className="flex items-center justify-between px-4 py-3 bg-[#111B15] border-b border-[#29372D]">
+        <div className="flex items-center gap-2 text-xs font-semibold">
+          <span className="w-2 h-2 rounded-full bg-[#25A56A] animate-pulse" />
+          <span>Live Soil Camera (Field Mode)</span>
         </div>
-        <button
-          type="button"
-          onClick={closeCamera}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-          aria-label="Close camera"
-        >
-          <X size={18} />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setFacingMode((m) => (m === "environment" ? "user" : "environment"))}
+            className="p-1.5 rounded-lg bg-[#17241C] border border-[#29372D] hover:bg-[#1E2E24] transition-colors"
+            title="Switch Camera Lens"
+          >
+            <RefreshCw size={14} />
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={() => {
+                stopCamera();
+                onClose();
+              }}
+              className="p-1.5 rounded-lg bg-[#17241C] border border-[#29372D] hover:bg-[#1E2E24] transition-colors"
+              title="Close Camera"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
       </div>
 
-      {capturedUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={capturedUrl}
-          alt="Captured soil photograph"
-          className="aspect-[4/3] w-full rounded-xl object-contain bg-black border border-slate-800"
-        />
-      ) : active ? (
-        <video
-          ref={videoRef}
-          muted
-          playsInline
-          className="aspect-[4/3] w-full rounded-xl bg-black object-contain border border-slate-800"
-        />
-      ) : (
-        <div className="flex aspect-[4/3] flex-col items-center justify-center rounded-xl bg-slate-800/80 px-6 text-center border border-slate-700">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-400 mb-3">
-            <Camera size={28} />
+      <div className="relative aspect-[4/3] bg-black flex items-center justify-center">
+        {capturedPreview ? (
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img
+            src={capturedPreview}
+            alt="Captured Soil Frame"
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className={`w-full h-full object-cover ${status === "active" ? "opacity-100" : "opacity-0"}`}
+          />
+        )}
+
+        {status === "initializing" && !capturedPreview && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-xs text-[#9BA99F] gap-2">
+            <Camera size={28} className="animate-pulse text-[#25A56A]" />
+            <span>Initializing device camera...</span>
           </div>
-          <p className="text-sm font-bold text-white">
-            {loading ? "Starting camera stream..." : "Camera ready to initialize"}
-          </p>
-          <p className="mt-1.5 max-w-xs text-xs text-slate-400">
-            For best accuracy, hold camera 10–15 cm directly above the soil sample in natural lighting.
-          </p>
-        </div>
-      )}
+        )}
+
+        {status === "error" && !capturedPreview && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center gap-2 bg-[#090E0B]">
+            <AlertCircle size={28} className="text-[#D99B38]" />
+            <p className="text-xs font-semibold text-[#E8EEE8]">Camera Unavailable</p>
+            <p className="text-[11px] text-[#9BA99F] max-w-xs">{errorMessage}</p>
+          </div>
+        )}
+
+        {status === "active" && !capturedPreview && (
+          <div className="absolute inset-6 border border-[#C5A66A]/45 rounded-xl pointer-events-none flex items-end justify-center pb-2">
+            <span className="bg-[#090E0B]/80 border border-[#29372D] text-[10px] px-2.5 py-0.5 rounded-full text-[#C5A66A] font-medium">
+              Center top-soil sample in natural lighting
+            </span>
+          </div>
+        )}
+      </div>
+
       <canvas ref={canvasRef} className="hidden" />
 
-      {error && (
-        <p
-          role="alert"
-          className="mt-3 rounded-xl bg-rose-950/80 border border-rose-800 p-3 text-xs text-rose-200"
-        >
-          {error}
-        </p>
-      )}
-
-      <div className="mt-3.5 flex flex-wrap gap-2">
-        {!active && !capturedUrl && (
+      <div className="p-3 bg-[#111B15] border-t border-[#29372D] flex items-center justify-center gap-3">
+        {capturedPreview ? (
           <button
             type="button"
-            onClick={startCamera}
-            disabled={loading}
-            className="flex-1 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-3 text-xs font-bold text-white hover:from-emerald-700 hover:to-teal-700 transition-all disabled:opacity-50"
+            onClick={handleRetake}
+            className="px-4 py-2 rounded-lg bg-[#17241C] border border-[#29372D] hover:bg-[#1E2E24] text-xs font-semibold transition-colors"
           >
-            {loading ? "Opening Camera..." : "Start Camera Feed"}
+            Retake Frame
           </button>
-        )}
-        {active && (
+        ) : (
           <button
             type="button"
-            onClick={capturePhoto}
-            disabled={!ready}
-            className="flex-1 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-3 text-xs font-bold text-white hover:from-emerald-700 hover:to-teal-700 transition-all disabled:opacity-50"
+            disabled={status !== "active"}
+            onClick={handleCapture}
+            className="px-5 py-2.5 rounded-lg bg-[#174B35] hover:bg-[#1E6044] border border-[#25A56A]/40 disabled:bg-[#17241C] disabled:text-[#7D8C82] text-xs font-semibold text-[#E8EEE8] flex items-center gap-2 transition-colors"
           >
-            {ready ? "Snap Soil Photo" : "Stabilizing Lens..."}
+            <Camera size={15} className="text-[#25A56A]" />
+            Capture Soil Photo
           </button>
-        )}
-        {capturedUrl && (
-          <>
-            <button
-              type="button"
-              onClick={retake}
-              className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-xs font-semibold text-white hover:bg-slate-700"
-            >
-              <RotateCcw size={14} /> Retake
-            </button>
-            <button
-              type="button"
-              onClick={useCapturedPhoto}
-              className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white hover:bg-emerald-700 shadow-lg shadow-emerald-900/40"
-            >
-              <Check size={16} /> Attach to Assessment
-            </button>
-          </>
         )}
       </div>
     </div>

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#090E0B" />
+    <title>Offline · SoilSense AI</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 1.5rem;
+        background: #090e0b;
+        color: #e8eee8;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      .card {
+        max-width: 26rem;
+        width: 100%;
+        background: #111b15;
+        border: 1px solid #29372d;
+        border-radius: 1.25rem;
+        padding: 2rem 1.5rem;
+        text-align: center;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      }
+      .badge {
+        display: inline-block;
+        padding: 0.35rem 0.75rem;
+        border-radius: 9999px;
+        background: #174b35;
+        color: #f3d487;
+        font-size: 0.75rem;
+        font-weight: 600;
+        margin-bottom: 1rem;
+      }
+      h1 {
+        margin: 0 0 0.5rem;
+        font-size: 1.35rem;
+        font-weight: 600;
+      }
+      p {
+        margin: 0 0 1.5rem;
+        font-size: 0.9rem;
+        line-height: 1.5;
+        color: #9ba99f;
+      }
+      .actions {
+        display: flex;
+        flex-direction: column;
+        gap: 0.65rem;
+      }
+      button,
+      a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 2.85rem;
+        border-radius: 0.75rem;
+        font-size: 0.9rem;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      button {
+        border: 1px solid rgba(37, 165, 106, 0.4);
+        background: #174b35;
+        color: #ffffff;
+      }
+      a {
+        border: 1px solid #29372d;
+        background: #17241c;
+        color: #e8eee8;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="badge">SoilSense AI · Field Offline Mode</div>
+      <h1>No Internet Signal</h1>
+      <p>
+        Your phone is temporarily offline. Reconnect to mobile data or Wi-Fi to run new AI lab analyses and sync farm reports.
+      </p>
+      <div class="actions">
+        <button type="button" onclick="window.location.reload()">Retry Connection</button>
+        <a href="/dashboard">Return to Dashboard</a>
+      </div>
+    </main>
+  </body>
+</html>

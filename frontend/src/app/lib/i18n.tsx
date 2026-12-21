@@ -1,7 +1,11 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { lookupUiTranslation, translateDynamicTerm } from "./translations";
+import {
+  formatUiTranslation,
+  lookupUiTranslation,
+  translateDynamicTerm,
+} from "./translations";
 
 export type AppLanguage =
   | "en"
@@ -57,11 +61,12 @@ export const LANGUAGE_NAMES: Record<AppLanguage, string> = Object.fromEntries(
 
 const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
   en: {
-    nav_dashboard: "Dashboard Overview",
-    nav_analysis: "AI Soil Analysis",
-    nav_records: "Soil Test Records",
-    nav_images: "Soil Vision Gallery",
-    nav_settings: "System Settings",
+    nav_menu: "Menu",
+    nav_dashboard: "Dashboard",
+    nav_analysis: "Soil Check",
+    nav_records: "Past Reports",
+    nav_images: "Photo Gallery",
+    nav_settings: "Profile & Settings",
     nav_admin: "User Management",
     new_assessment: "New Assessment",
     dash_heading: "Soil Health Command Center",
@@ -497,21 +502,37 @@ interface I18nContextValue {
   lang: AppLanguage;
   setLang: (lang: AppLanguage) => void;
   t: (key: string) => string;
-  tx: (textOrKey: string) => string;
+  tx: (textOrKey: string, overrides?: Partial<Record<AppLanguage, string>>) => string;
+  txf: (template: string, vars?: Record<string, string | number>) => string;
   translateTerm: (value?: string | null) => string;
 }
 
+const KEY_TO_OVERLAY_PHRASE: Record<string, string> = {
+  nav_menu: "Navigation",
+  nav_dashboard: "Dashboard",
+  nav_analysis: "Soil Analysis",
+  nav_records: "Soil Records",
+  nav_images: "Soil Gallery",
+  nav_settings: "Settings",
+  nav_admin: "Admin Console",
+  new_assessment: "New Analysis",
+};
+
 function translateFromKeyOrText(lang: AppLanguage, textOrKey: string): string {
-  const activeDict = DICTIONARY[lang];
-  if (activeDict && textOrKey in activeDict) {
-    return activeDict[textOrKey];
+  const normalizedKey = textOrKey.startsWith("nav.") ? textOrKey.replace(/\./g, "_") : textOrKey;
+  if (normalizedKey in KEY_TO_OVERLAY_PHRASE) {
+    return lookupUiTranslation(lang, KEY_TO_OVERLAY_PHRASE[normalizedKey]);
   }
   const uiTranslated = lookupUiTranslation(lang, textOrKey);
   if (uiTranslated !== textOrKey) {
     return uiTranslated;
   }
-  if (textOrKey in DICTIONARY.en) {
-    return DICTIONARY.en[textOrKey];
+  const activeDict = DICTIONARY[lang];
+  if (activeDict && normalizedKey in activeDict) {
+    return activeDict[normalizedKey];
+  }
+  if (normalizedKey in DICTIONARY.en) {
+    return DICTIONARY.en[normalizedKey];
   }
   return textOrKey;
 }
@@ -521,6 +542,7 @@ const I18nContext = createContext<I18nContextValue>({
   setLang: () => undefined,
   t: (key) => translateFromKeyOrText("en", key),
   tx: (textOrKey) => translateFromKeyOrText("en", textOrKey),
+  txf: (template, vars) => formatUiTranslation("en", template, vars),
   translateTerm: (value) => translateDynamicTerm("en", value),
 });
 
@@ -558,8 +580,14 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     return translateFromKeyOrText(lang, key);
   }
 
-  function tx(textOrKey: string): string {
-    return translateFromKeyOrText(lang, textOrKey);
+  function tx(textOrKey: string, overrides?: Partial<Record<AppLanguage, string>>): string {
+    const translated = translateFromKeyOrText(lang, textOrKey);
+    if (translated !== textOrKey) return translated;
+    return overrides?.[lang] ?? translated;
+  }
+
+  function txf(template: string, vars?: Record<string, string | number>): string {
+    return formatUiTranslation(lang, template, vars);
   }
 
   function translateTerm(value?: string | null): string {
@@ -567,7 +595,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <I18nContext.Provider value={{ lang, setLang, t, tx, translateTerm }}>
+    <I18nContext.Provider value={{ lang, setLang, t, tx, txf, translateTerm }}>
       {children}
     </I18nContext.Provider>
   );

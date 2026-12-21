@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta, timezone
 import secrets
 import re
+from urllib.parse import quote, urlencode, urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 import hashlib
+import httpx
 import logging
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -14,7 +16,8 @@ from backend.app.core.auth_dependencies import check_origin, get_db
 from backend.app.core.config import settings
 from backend.app.core.database import SessionLocal
 from backend.app.core.security import (
-    create_access_token, hash_opaque_token, hash_otp, hash_password,
+    create_access_token, create_oauth_state_token, decode_oauth_state_token,
+    hash_opaque_token, hash_otp, hash_password,
     new_otp, verify_password, decode_access_token,
 )
 from backend.app.models import LoginAuditLog, OtpVerification, RefreshToken, Role, User
@@ -455,6 +458,185 @@ def me(request: Request, db: Session = Depends(get_db)):
     if not session or session.revoked_at or session.expires_at <= datetime.now(timezone.utc) or not user or not user.is_active:
         raise HTTPException(401, "Authentication required.")
     return _user_out(user)
+
+
+@router.get("/providers", summary="Available authentication providers")
+def auth_providers():
+    return {
+        "google_enabled": settings.google_oauth_enabled,
+        "google_login_url": "/api/auth/google/login",
+    }
+
+
+def _sanitize_next_path(raw: str | None) -> str:
+    if not raw:
+        return "/dashboard"
+    cleaned = raw.strip()
+    allowed_roots = ("/dashboard", "/analysis", "/records", "/images", "/settings", "/admin")
+    if cleaned.startswith("/") and not cleaned.startswith("//") and any(
+        cleaned == root or cleaned.startswith(f"{root}/") or cleaned.startswith(f"{root}?")
+        for root in allowed_roots
+    ):
+        return cleaned
+    return "/dashboard"
+
+
+def _callback_base_url() -> str:
+    parsed = urlparse(settings.google_callback_url)
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return settings.FRONTEND_URL.rstrip("/")
+
+
+def _oauth_error_redirect(reason: str) -> RedirectResponse:
+    target = f"{_callback_base_url()}/login?oauth_error={quote(reason)}"
+    resp = RedirectResponse(target, status_code=302)
+    secure = settings.APP_ENV.lower() == "production"
+    resp.delete_cookie("soil_google_state", path="/api/auth/google", secure=secure, httponly=True, samesite="lax")
+    return resp
+
+
+def _exchange_google_code(code: str, redirect_uri: str) -> dict:
+    with httpx.Client(timeout=12.0) as client:
+        token_resp = client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": settings.GOOGLE_CLIENT_ID.strip(),
+                "client_secret": settings.GOOGLE_CLIENT_SECRET.strip(),
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+            },
+        )
+        if token_resp.status_code != 200:
+            raise ValueError("token_exchange_failed")
+        access_token = token_resp.json().get("access_token")
+        if not access_token:
+            raise ValueError("missing_access_token")
+
+        userinfo_resp = client.get(
+            "https://openidconnect.googleapis.com/v1/userinfo",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if userinfo_resp.status_code != 200:
+            raise ValueError("userinfo_fetch_failed")
+        return userinfo_resp.json()
+
+
+@router.get("/google/login", summary="Start Google / Gmail OAuth sign-in")
+def google_login(request: Request, remember_me: bool = False, next: str | None = None):
+    if not settings.google_oauth_enabled:
+        return _oauth_error_redirect("google_not_configured")
+
+    callback_parsed = urlparse(settings.google_callback_url)
+    forwarded_host = request.headers.get("x-forwarded-host", "").strip()
+    if forwarded_host and callback_parsed.netloc and forwarded_host.lower() != callback_parsed.netloc.lower():
+        qs = urlencode({"remember_me": str(remember_me).lower(), "next": _sanitize_next_path(next)})
+        return RedirectResponse(f"{callback_parsed.scheme}://{callback_parsed.netloc}/api/auth/google/login?{qs}", status_code=302)
+
+    nonce = secrets.token_urlsafe(24)
+    state = create_oauth_state_token(
+        nonce=nonce,
+        next_path=_sanitize_next_path(next),
+        remember_me=remember_me,
+    )
+    params = urlencode({
+        "client_id": settings.GOOGLE_CLIENT_ID.strip(),
+        "redirect_uri": settings.google_callback_url,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "prompt": "select_account",
+    })
+    resp = RedirectResponse(f"https://accounts.google.com/o/oauth2/v2/auth?{params}", status_code=302)
+    secure = settings.APP_ENV.lower() == "production"
+    resp.set_cookie(
+        "soil_google_state",
+        nonce,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        max_age=600,
+        path="/api/auth/google",
+    )
+    return resp
+
+
+@router.get("/google/callback", summary="Complete Google / Gmail OAuth sign-in")
+def google_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: Session = Depends(get_db),
+):
+    if error:
+        return _oauth_error_redirect("google_cancelled")
+    if not settings.google_oauth_enabled:
+        return _oauth_error_redirect("google_not_configured")
+    if not code or not state:
+        return _oauth_error_redirect("google_invalid_request")
+
+    cookie_nonce = request.cookies.get("soil_google_state") or ""
+    state_payload = decode_oauth_state_token(state)
+    if not state_payload or not cookie_nonce or not secrets.compare_digest(cookie_nonce, str(state_payload.get("nonce", ""))):
+        return _oauth_error_redirect("google_state_mismatch")
+
+    try:
+        profile = _exchange_google_code(code=code, redirect_uri=settings.google_callback_url)
+    except Exception:
+        logger.warning("Google OAuth token/userinfo exchange failed.")
+        return _oauth_error_redirect("google_exchange_failed")
+
+    raw_email = str(profile.get("email") or "").strip().casefold()
+    email_verified = bool(profile.get("email_verified"))
+    if not raw_email or not email_verified or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", raw_email):
+        return _oauth_error_redirect("google_email_unverified")
+
+    display_name = str(profile.get("name") or "").strip() or raw_email.split("@", 1)[0]
+    display_name = display_name[:160]
+    if len(display_name) < 2:
+        display_name = "SoilSense User"
+
+    user = _user_by_identifier(db, raw_email, "email")
+    if user:
+        disabled = not user.is_active and (user.is_email_verified or user.last_login_at is not None)
+        if disabled:
+            db.add(LoginAuditLog(
+                user_id=user.id,
+                event_type="google_login_blocked",
+                identifier_hash=hashlib.sha256(raw_email.encode()).hexdigest(),
+                ip_address=request.client.host if request.client else None,
+            ))
+            db.commit()
+            return _oauth_error_redirect("account_disabled")
+        user.is_email_verified = True
+        user.is_active = True
+        if not user.full_name:
+            user.full_name = display_name
+    else:
+        role = db.query(Role).filter(Role.name == "FARMER").one()
+        user = User(
+            full_name=display_name,
+            email=raw_email,
+            normalized_email=raw_email,
+            phone_number=None,
+            password_hash=hash_password(secrets.token_urlsafe(32)),
+            is_email_verified=True,
+            is_active=True,
+            roles=[role],
+        )
+        db.add(user)
+        db.flush()
+
+    next_path = _sanitize_next_path(state_payload.get("next"))
+    remember_me = bool(state_payload.get("remember_me", False))
+    complete_url = f"{_callback_base_url()}/login?google_complete=1&next={quote(next_path)}"
+    redirect_resp = RedirectResponse(complete_url, status_code=302)
+    secure = settings.APP_ENV.lower() == "production"
+    redirect_resp.delete_cookie("soil_google_state", path="/api/auth/google", secure=secure, httponly=True, samesite="lax")
+    _create_session(db, user, redirect_resp, request, remember_me=remember_me)
+    return redirect_resp
 
 
 def _user_out(user: User) -> dict:

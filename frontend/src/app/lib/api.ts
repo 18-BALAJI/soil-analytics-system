@@ -350,9 +350,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     response = await fetchApi(path, { ...init, signal: controller.signal });
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
-      throw new Error("The request timed out. Please verify that the backend server is running.");
+      throw new Error("The request timed out. Please check your connection and try again.");
     }
-    throw error;
+    throw new Error("Unable to connect right now. Please check your connection and try again.");
   } finally {
     clearTimeout(timeoutId);
   }
@@ -361,13 +361,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     if (refreshed?.ok) return request<T>(path, init);
   }
   if (!response.ok) {
-    let detail = "Request failed.";
+    let detail = "Request failed. Please try again.";
     try {
       const body = await response.json();
       if (typeof body.detail === "string") {
         detail = body.detail;
-      } else if (response.status === 503 && body.status === "degraded") {
-        detail = `System degraded: database ${body.database}, storage ${body.storage}.`;
+      } else if (Array.isArray(body.detail) && body.detail.length > 0) {
+        const firstMsg = body.detail[0]?.msg;
+        detail = typeof firstMsg === "string" ? firstMsg : "Please check the entered values.";
+      } else if (response.status === 503) {
+        detail = "Service is temporarily unavailable. Please try again shortly.";
       } else {
         detail = "Please check the submitted values.";
       }
@@ -481,6 +484,7 @@ export interface ManagedUser extends AuthUser {
 }
 
 export const authApi = {
+  providers: () => request<{ google_enabled: boolean; google_login_url: string }>("/api/auth/providers"),
   register: (payload: { full_name: string; email: string; password: string; terms_accepted: boolean }) =>
     request<{ message: string }>("/api/auth/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
   login: (identifier: string, password: string, remember_me: boolean) =>
@@ -530,6 +534,7 @@ export interface SpeakResponse {
   sarvam_configured: boolean;
   language: string;
   language_code: string;
+  voice_lang_candidates?: string[];
   text: string;
   audio_base64: string | null;
   mime_type: string | null;
@@ -565,6 +570,10 @@ export interface FullAssessmentResult {
   record: SoilRecord;
   images: SoilImage[];
   fusion_mode: string;
+  fusion_method?: string;
+  visual_analysis?: VisualAnalysisResult["analysis"] | null;
+  ml_npk_prediction?: MlPredictionResponse | null;
+  npk_regression?: NpkRegressionResponse | null;
   ml_soil_fertility?: SoilFertilityPrediction | null;
   cnn_soil_classification?: {
     available: boolean;
@@ -573,6 +582,17 @@ export interface FullAssessmentResult {
     backbone?: string;
     prediction?: string;
     confidence?: number;
+    probabilities?: Record<string, number>;
+  } | null;
+  foliar_npk_classification?: {
+    available: boolean;
+    status: string;
+    model_version?: string | null;
+    backbone?: string;
+    prediction?: string;
+    confidence?: number;
+    probabilities?: Record<string, number>;
+    agronomic_guidance?: FoliarGuidance | null;
   } | null;
   cross_modal_notes?: string[];
 }
@@ -680,6 +700,22 @@ export const fieldsApi = {
   }) =>
     request<SoilField>("/api/fields/", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  update: (
+    fieldId: number,
+    payload: Partial<{
+      farm_name: string;
+      field_name: string;
+      location: string;
+      area_value: number;
+      area_unit: string;
+      current_crop: string;
+    }>,
+  ) =>
+    request<SoilField>(`/api/fields/${fieldId}`, {
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),

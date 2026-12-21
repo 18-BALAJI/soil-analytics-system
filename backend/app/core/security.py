@@ -68,3 +68,27 @@ def decode_access_token(token: str) -> dict | None:
         return payload
     except (ValueError, TypeError, json.JSONDecodeError):
         return None
+
+
+def create_oauth_state_token(nonce: str, next_path: str, remember_me: bool) -> str:
+    now = int(time.time())
+    header = {"alg": "HS256", "typ": "JWT"}
+    payload = {
+        "purpose": "google_oauth_state",
+        "nonce": nonce,
+        "next": next_path,
+        "remember_me": remember_me,
+        "iat": now,
+        "exp": now + 600,
+    }
+    encode = lambda value: base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).rstrip(b"=").decode()
+    unsigned = f"{encode(header)}.{encode(payload)}"
+    signature = hmac.new(settings.SECRET_KEY.encode(), unsigned.encode(), hashlib.sha256).digest()
+    return f"{unsigned}.{base64.urlsafe_b64encode(signature).rstrip(b'=').decode()}"
+
+
+def decode_oauth_state_token(token: str) -> dict | None:
+    payload = decode_access_token(token)
+    if not payload or payload.get("purpose") != "google_oauth_state":
+        return None
+    return payload

@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     SMS_SENDER_ID: str = ""
     FRONTEND_URL: str = "http://localhost:3000"
     BACKEND_URL: str = "http://127.0.0.1:8010"
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GOOGLE_REDIRECT_URI: str = ""
     BOOTSTRAP_ADMIN_EMAIL: str = ""
     BOOTSTRAP_ADMIN_PASSWORD: str = ""
     BOOTSTRAP_ADMIN_NAME: str = ""
@@ -56,23 +59,37 @@ class Settings(BaseSettings):
         return value
 
     @property
+    def google_oauth_enabled(self) -> bool:
+        return bool(self.GOOGLE_CLIENT_ID.strip() and self.GOOGLE_CLIENT_SECRET.strip())
+
+    @property
+    def google_callback_url(self) -> str:
+        explicit = self.GOOGLE_REDIRECT_URI.strip()
+        if explicit:
+            return explicit
+        return f"{self.FRONTEND_URL.rstrip('/')}/api/auth/google/callback"
+
+    @property
     def cors_origin_list(self) -> list[str]:
         origins = [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
-        # Always guarantee core dev URLs are allowed
-        defaults = [
-            "http://localhost:3000",
-            "http://127.0.0.1:3000",
-            "http://localhost:3001",
-            "http://127.0.0.1:3001",
-        ]
-        for d in defaults:
-            if d not in origins:
-                origins.append(d)
+        if self.APP_ENV.lower() != "production":
+            # Ensure local development ports work out of the box
+            defaults = [
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+                "http://localhost:3001",
+                "http://127.0.0.1:3001",
+            ]
+            for d in defaults:
+                if d not in origins:
+                    origins.append(d)
         return origins
 
     @model_validator(mode="after")
     def validate_auth_configuration(self):
         if self.APP_ENV.lower() == "production":
+            if self.DEBUG:
+                raise ValueError("DEBUG must be false when APP_ENV=production.")
             if len(self.SECRET_KEY) < 32 or len(self.OTP_HASH_SECRET) < 32:
                 raise ValueError("Production requires SECRET_KEY and OTP_HASH_SECRET with at least 32 characters.")
             if self.EMAIL_OTP_PROVIDER != "smtp":

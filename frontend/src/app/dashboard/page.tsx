@@ -1,21 +1,20 @@
 "use client";
 
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
 import {
-  Activity,
-  AlertCircle,
+  AlertTriangle,
   ArrowRight,
-  BarChart3,
   Camera,
-  Eye,
-  FileSpreadsheet,
+  ClipboardList,
   FlaskConical,
-  Leaf,
-  Plus,
-  RefreshCw,
-  Sparkles,
+  Image as ImageIcon,
+  Layers,
+  Sprout,
   TrendingUp,
+  Volume2,
+  VolumeX,
+  X,
 } from "lucide-react";
 import {
   Bar,
@@ -24,718 +23,866 @@ import {
   Legend,
   Line,
   LineChart,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
+import ChartCard from "../components/ChartCard";
+import CropRecommendationCard from "../components/CropRecommendationCard";
 import DashboardLayout from "../components/DashboardLayout";
+import EmptyState from "../components/EmptyState";
+import ErrorState from "../components/ErrorState";
+import LoadingSkeleton from "../components/LoadingSkeleton";
+import MetricCard from "../components/MetricCard";
+import NutrientIndicator from "../components/NutrientIndicator";
+import PageHeader from "../components/PageHeader";
+import SoilHealthGauge from "../components/SoilHealthGauge";
+import StatusBadge, { toneFromStatus } from "../components/StatusBadge";
 import {
-  MlModelStatus,
+  AuthUser,
+  SoilAdvisory,
+  SoilField,
   SoilImage,
   SoilRecord,
   SoilSummary,
   SoilTrendReport,
-  mlApi,
+  authApi,
+  fieldsApi,
   soilImagesApi,
   soilRecordsApi,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { playLocalizedAdvisory, stopLocalizedAdvisory } from "../lib/speech";
+import { useTheme } from "../lib/theme";
+
+function formatShortDate(iso?: string | null) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
 
 export default function DashboardPage() {
-  const { t, tx, translateTerm, lang } = useI18n();
-  const [records, setRecords] = useState<SoilRecord[]>([]);
-  const [images, setImages] = useState<SoilImage[]>([]);
+  const { lang, tx, txf, translateTerm } = useI18n();
+  const { theme } = useTheme();
+  const isLight = theme === "light";
+  const chartGridStroke = isLight ? "#D5E0D8" : "#223026";
+  const chartAxisStroke = isLight ? "#BACBC0" : "#29372D";
+  const chartTickColor = isLight ? "#52665B" : "#9BA99F";
+  const chartTooltipStyle = isLight
+    ? {
+        backgroundColor: "#FFFFFF",
+        borderRadius: "10px",
+        border: "1px solid #D5E0D8",
+        color: "#132119",
+        fontSize: "12px",
+      }
+    : {
+        backgroundColor: "#111B15",
+        borderRadius: "10px",
+        border: "1px solid #29372D",
+        color: "#E8EEE8",
+        fontSize: "12px",
+      };
+  const chartTooltipItemColor = isLight ? "#132119" : "#E8EEE8";
+  const chartTooltipLabelColor = isLight ? "#8D651C" : "#C5A66A";
+  const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const [mounted, setMounted] = useState(false);
+  const [greeting, setGreeting] = useState("Welcome back");
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [summary, setSummary] = useState<SoilSummary | null>(null);
-  const [mlStatus, setMlStatus] = useState<MlModelStatus | null>(null);
+  const [avgAdvisory, setAvgAdvisory] = useState<SoilAdvisory | null>(null);
+  const [latestAdvisory, setLatestAdvisory] = useState<SoilAdvisory | null>(null);
   const [trends, setTrends] = useState<SoilTrendReport | null>(null);
+  const [images, setImages] = useState<SoilImage[]>([]);
+  const [fields, setFields] = useState<SoilField[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [speaking, setSpeaking] = useState(false);
+  const [voiceNote, setVoiceNote] = useState("");
+  const [spokenScript, setSpokenScript] = useState("");
 
-  const fetchDashboard = useCallback(
-    () =>
-      Promise.all([
-        soilRecordsApi.list(),
-        soilImagesApi.list(),
-        soilRecordsApi.summary(),
-        mlApi.status().catch(() => null),
-        soilRecordsApi.trends().catch(() => null),
-      ]),
-    [],
-  );
+  useEffect(() => {
+    return () => {
+      stopLocalizedAdvisory(audioRef);
+    };
+  }, []);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setMounted(true);
+      const hour = new Date().getHours();
+      if (hour < 12) setGreeting("Good morning");
+      else if (hour < 17) setGreeting("Good afternoon");
+      else setGreeting("Good evening");
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const loadDashboard = useCallback(async (showSpinner = true) => {
+    if (showSpinner) setLoading(true);
     setError("");
     try {
-      const [nextRecords, nextImages, nextSummary, nextMlStatus, nextTrends] = await fetchDashboard();
-      setRecords(nextRecords);
-      setImages(nextImages);
-      setSummary(nextSummary);
-      setMlStatus(nextMlStatus);
-      setTrends(nextTrends);
-    } catch (cause) {
+      const [meRes, summaryRes, trendsRes, imagesRes, fieldsRes] = await Promise.all([
+        authApi.me().catch(() => null),
+        soilRecordsApi.summary(),
+        soilRecordsApi.trends().catch(() => null),
+        soilImagesApi.list().catch(() => []),
+        fieldsApi.list().catch(() => []),
+      ]);
+
+      setUser(meRes);
+      setSummary(summaryRes);
+      setTrends(trendsRes);
+      setImages(imagesRes);
+      setFields(fieldsRes);
+
+      const latest = summaryRes.recent?.[0] ?? null;
+      if (latest) {
+        const [latestAdvRes, avgAdvRes] = await Promise.all([
+          soilRecordsApi.advisory(latest.id).catch(() => null),
+          summaryRes.average_ph !== null &&
+          summaryRes.average_nitrogen !== null &&
+          summaryRes.average_phosphorus !== null &&
+          summaryRes.average_potassium !== null &&
+          summaryRes.average_organic_matter !== null &&
+          summaryRes.average_moisture !== null
+            ? soilRecordsApi
+                .evaluate({
+                  sample_code: "FIELD-MEAN",
+                  nitrogen: summaryRes.average_nitrogen,
+                  phosphorus: summaryRes.average_phosphorus,
+                  potassium: summaryRes.average_potassium,
+                  ph: summaryRes.average_ph,
+                  organic_matter: summaryRes.average_organic_matter,
+                  moisture: summaryRes.average_moisture,
+                })
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        setLatestAdvisory(latestAdvRes);
+        setAvgAdvisory(avgAdvRes);
+      } else {
+        setLatestAdvisory(null);
+        setAvgAdvisory(null);
+      }
+    } catch (err) {
       setError(
-        cause instanceof Error ? cause.message : "Unable to load dashboard data.",
+        err instanceof Error
+          ? err.message
+          : tx("Unable to load your farm dashboard right now.", {
+              hi: "अभी डैशबोर्ड लोड नहीं हो सका।",
+            }),
       );
     } finally {
       setLoading(false);
     }
-  }, [fetchDashboard]);
+  }, [tx]);
 
   useEffect(() => {
-    let active = true;
-    fetchDashboard()
-      .then(([nextRecords, nextImages, nextSummary, nextMlStatus, nextTrends]) => {
-        if (!active) return;
-        setRecords(nextRecords);
-        setImages(nextImages);
-        setSummary(nextSummary);
-        setMlStatus(nextMlStatus);
-        setTrends(nextTrends);
-      })
-      .catch((cause: unknown) => {
-        if (active)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Unable to load dashboard data.",
-          );
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [fetchDashboard]);
+    const timer = window.setTimeout(() => {
+      void loadDashboard(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadDashboard]);
 
-  // Derived KPI metrics
-  const totalCount = summary?.total_records ?? records.length;
-  const avgPh = summary?.average_ph != null ? summary.average_ph.toFixed(1) : "—";
-  const avgN = summary?.average_nitrogen != null ? summary.average_nitrogen.toFixed(0) : "—";
-  const avgP = summary?.average_phosphorus != null ? summary.average_phosphorus.toFixed(0) : "—";
-  const avgK = summary?.average_potassium != null ? summary.average_potassium.toFixed(0) : "—";
-  const avgMoist = summary?.average_moisture != null ? summary.average_moisture.toFixed(0) : "—";
+  const latestRecord: SoilRecord | null = summary?.recent?.[0] ?? null;
 
-  // pH Status Evaluation
-  let phCategory = "Neutral";
-  let phColor = "text-emerald-700 bg-emerald-50 border-emerald-200";
-  if (summary?.average_ph != null) {
-    if (summary.average_ph < 6.0) {
-      phCategory = "Acidic";
-      phColor = "text-amber-700 bg-amber-50 border-amber-200";
-    } else if (summary.average_ph > 7.5) {
-      phCategory = "Alkaline";
-      phColor = "text-blue-700 bg-blue-50 border-blue-200";
-    } else {
-      phCategory = "Optimal";
-      phColor = "text-emerald-700 bg-emerald-50 border-emerald-200";
+  const trackedFieldCount = useMemo(() => {
+    const names = new Set<string>();
+    fields.forEach((f) => {
+      if (f.field_name?.trim()) names.add(f.field_name.trim().toLowerCase());
+    });
+    summary?.recent?.forEach((r) => {
+      if (r.farm_field?.trim()) names.add(r.farm_field.trim().toLowerCase());
+    });
+    trends?.series?.forEach((s) => {
+      if (s.farm_field?.trim()) names.add(s.farm_field.trim().toLowerCase());
+    });
+    return names.size;
+  }, [fields, summary, trends]);
+
+  const topCrops = useMemo(() => (latestAdvisory?.crops || []).slice(0, 3), [latestAdvisory]);
+
+  const heroTakeaway = useMemo(() => {
+    if (!latestAdvisory) {
+      return tx("Your farm soil records are ready to review.", { hi: "आपके खेत के मृदा रिकॉर्ड देखने के लिए तैयार हैं।" });
     }
-  }
+    const cropNames = topCrops
+      .map((c) => translateTerm(c.name).split(" (")[0])
+      .slice(0, 3);
+    const cropList = cropNames.length > 0 ? cropNames.join(", ") : tx("Best Crops for Your Soil");
+    if (latestAdvisory.overall_shi >= 75) {
+      return txf("Your soil is in great shape — well suited for {crops} this season.", {
+        crops: cropList,
+      });
+    }
+    if (latestAdvisory.overall_shi >= 50) {
+      return txf("Your soil is fair — light fertilizer balance will boost yields for {crops}.", {
+        crops: cropList,
+      });
+    }
+    return tx("Your latest field sample needs care — review fertilizer steps below before sowing.");
+  }, [latestAdvisory, topCrops, tx, txf, translateTerm]);
 
-  // Chart data: Macronutrients comparison vs Ideal target
-  const npkChartData = summary?.total_records
-    ? [
-        {
-          nutrient: tx("Nitrogen (N)"),
-          current: summary.average_nitrogen ?? 0,
-          ideal: 140,
-          unit: "mg/kg",
+  const handleToggleDashboardSpeak = useCallback(async () => {
+    if (!latestRecord) return;
+    if (speaking) {
+      stopLocalizedAdvisory(audioRef);
+      setSpeaking(false);
+      return;
+    }
+    setSpeaking(true);
+    setVoiceNote("");
+    try {
+      const result = await playLocalizedAdvisory({
+        measurements: {
+          nitrogen: latestRecord.nitrogen,
+          phosphorus: latestRecord.phosphorus,
+          potassium: latestRecord.potassium,
+          ph: latestRecord.ph,
+          organic_matter: latestRecord.organic_matter,
+          moisture: latestRecord.moisture,
         },
-        {
-          nutrient: tx("Phosphorus (P)"),
-          current: summary.average_phosphorus ?? 0,
-          ideal: 45,
-          unit: "mg/kg",
-        },
-        {
-          nutrient: tx("Potassium (K)"),
-          current: summary.average_potassium ?? 0,
-          ideal: 100,
-          unit: "mg/kg",
-        },
-      ]
-    : [];
+        language: lang,
+        audioRef,
+        onEnd: () => setSpeaking(false),
+      });
+      setSpokenScript(result.text);
+      setVoiceNote(tx(result.noteKey));
+    } catch {
+      setSpeaking(false);
+      setVoiceNote(tx("Voice playback could not start on this browser."));
+    }
+  }, [lang, latestRecord, speaking, tx]);
 
-  // Chart data: pH trend across recorded samples
-  const phTrendData = records
-    .slice()
-    .reverse()
-    .map((record) => ({
-      sample: record.sample_code,
-      ph: record.ph,
-      moisture: record.moisture,
-      om: record.organic_matter,
+  const alertsAndActions = useMemo(() => {
+    if (!latestAdvisory) return [];
+    const list: Array<{ title: string; detail: string; tone: "warning" | "deficient" | "optimal" }> = [];
+    const params = latestAdvisory.parameters;
+
+    if (params.ph.level !== "optimal") {
+      list.push({
+        title: `${tx("Soil pH")} (${params.ph.value}) — ${translateTerm(params.ph.status)}`,
+        detail: params.ph.advice,
+        tone: params.ph.level === "critical" ? "deficient" : "warning",
+      });
+    }
+    if (params.nitrogen.level !== "optimal") {
+      list.push({
+        title: `${tx("Nitrogen")} (${params.nitrogen.value} mg/kg) — ${translateTerm(params.nitrogen.status)}`,
+        detail: params.nitrogen.advice,
+        tone: params.nitrogen.level === "critical" ? "deficient" : "warning",
+      });
+    }
+    if (params.phosphorus.level !== "optimal") {
+      list.push({
+        title: `${tx("Phosphorus")} (${params.phosphorus.value} mg/kg) — ${translateTerm(params.phosphorus.status)}`,
+        detail: params.phosphorus.advice,
+        tone: params.phosphorus.level === "critical" ? "deficient" : "warning",
+      });
+    }
+    if (params.potassium.level !== "optimal") {
+      list.push({
+        title: `${tx("Potassium")} (${params.potassium.value} mg/kg) — ${translateTerm(params.potassium.status)}`,
+        detail: params.potassium.advice,
+        tone: params.potassium.level === "critical" ? "deficient" : "warning",
+      });
+    }
+    if (list.length === 0) {
+      list.push({
+        title: tx("Healthy Soil Balance"),
+        detail: tx("Key nutrients and pH fall inside ideal farming ranges."),
+        tone: "optimal",
+      });
+    }
+    return list.slice(0, 3);
+  }, [latestAdvisory, tx, translateTerm]);
+
+  const meanComparisonChartData = useMemo(() => {
+    if (!summary || !summary.total_records) return [];
+    return [
+      {
+        nutrient: tx("Nitrogen (N)"),
+        average: Number((summary.average_nitrogen ?? 0).toFixed(1)),
+        targetMidpoint: 130,
+      },
+      {
+        nutrient: tx("Phosphorus (P)"),
+        average: Number((summary.average_phosphorus ?? 0).toFixed(1)),
+        targetMidpoint: 45,
+      },
+      {
+        nutrient: tx("Potassium (K)"),
+        average: Number((summary.average_potassium ?? 0).toFixed(1)),
+        targetMidpoint: 90,
+      },
+    ];
+  }, [summary, tx]);
+
+  const historicalChartData = useMemo(() => {
+    if (!trends?.series?.length) return [];
+    return trends.series.slice(-10).map((point) => ({
+      label: point.sample_code,
+      ph: Number(point.ph.toFixed(2)),
+      moisture: Number(point.moisture.toFixed(1)),
     }));
+  }, [trends]);
 
   return (
-    <DashboardLayout>
-      {/* Top Banner / Actions Bar */}
-      <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-              <Sparkles size={12} /> {tx("Rule-Based Advisory Active")}
-            </span>
-            {mlStatus?.soil_fertility_classifier?.available && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-                {tx("Soil Fertility ML + SHAP")}: v{mlStatus.soil_fertility_classifier.model_version}
-              </span>
-            )}
-            {mlStatus && (
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
-                  mlStatus.available
-                    ? "bg-indigo-100 text-indigo-800"
-                    : "bg-amber-100 text-amber-800"
-                }`}
+    <DashboardLayout title={tx("Dashboard", { hi: "डैशबोर्ड", kn: "ಡ್ಯಾಶ್‌ಬೋರ್ಡ್", ta: "முகப்பு" })}>
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="SoilSense AI · Field Intelligence"
+          title={
+            user?.full_name
+              ? `${tx(greeting, { hi: "नमस्ते", kn: "ನಮಸ್ಕಾರ", ta: "வணக்கம்" })}, ${user.full_name.split(" ")[0]}`
+              : tx("My Farm Overview", { hi: "मेरे खेत का विवरण" })
+          }
+          subtitle={tx("Simple soil health guidance, field averages, and crop choices at a glance.", {
+            hi: "मिट्टी की सेहत, खेतों का औसत और फसल सुझाव एक नज़र में।",
+          })}
+          actions={
+            <>
+              <Link
+                href="/analysis"
+                className="ss-btn-tactile inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#174B35] hover:bg-[#1E6044] border border-[#25A56A]/40 text-[#E8EEE8] text-xs sm:text-sm font-semibold shadow-xs"
               >
-                {tx("NPK ML Classifier")}:{" "}
-                {mlStatus.available
-                  ? `v${mlStatus.model_version}`
-                  : tx(mlStatus.status)}
-              </span>
-            )}
-          </div>
-          <h2 className="mt-2 text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
-            {t("dash_heading")}
-          </h2>
-          <p className="mt-1 text-sm text-slate-500">
-            {t("dash_sub")}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => void refresh()}
-            disabled={loading}
-            className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-all disabled:opacity-50"
-            title="Refresh telemetry"
-          >
-            <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
-            <span>{tx("Sync")}</span>
-          </button>
-
-          <a
-            href={soilRecordsApi.exportCsvUrl()}
-            download
-            className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-all"
-          >
-            <FileSpreadsheet size={15} className="text-emerald-600" />
-            <span>{tx("Export CSV")}</span>
-          </a>
-
-          <Link
-            href="/analysis"
-            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-emerald-600/20 hover:from-emerald-700 hover:to-teal-700 transition-all"
-          >
-            <Plus size={16} />
-            <span>{tx("New Soil Test")}</span>
-          </Link>
-        </div>
-      </div>
-
-      {/* Error state */}
-      {error && (
-        <div
-          role="alert"
-          className="mb-6 flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/80 p-4 text-sm text-rose-800 backdrop-blur-sm"
-        >
-          <AlertCircle size={20} className="text-rose-600 shrink-0 mt-0.5" />
-          <div className="flex-1">
-            <p className="font-bold">Backend Connection Notice</p>
-            <p className="mt-0.5 text-rose-700 text-xs">{error}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void refresh()}
-            className="text-xs font-bold text-rose-800 underline hover:no-underline"
-          >
-            Retry
-          </button>
-        </div>
-      )}
-
-      {/* KPI Stat Cards Grid */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Card 1: Total Records */}
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm hover:shadow-md transition-all">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              {tx("Total Test Samples")}
-            </p>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-              <FlaskConical size={20} />
-            </div>
-          </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-slate-900 tracking-tight">
-              {loading ? "—" : totalCount}
-            </span>
-            <span className="text-xs font-medium text-slate-500">{tx("samples")}</span>
-          </div>
-          <div className="mt-3 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-3">
-            <span>{tx("Verified in PostgreSQL")}</span>
-            <span className="font-semibold text-emerald-600">{tx("100% indexed")}</span>
-          </div>
-        </div>
-
-        {/* Card 2: Soil pH Average */}
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm hover:shadow-md transition-all">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              {tx("Average Soil pH")}
-            </p>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 text-teal-600">
-              <Activity size={20} />
-            </div>
-          </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-slate-900 tracking-tight">
-              {loading ? "—" : avgPh}
-            </span>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${phColor}`}
-            >
-              {tx(phCategory)}
-            </span>
-          </div>
-          <div className="mt-3 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-3">
-            <span>{tx("Ideal range")}</span>
-            <span className="font-semibold text-slate-700">6.0 – 7.5 pH</span>
-          </div>
-        </div>
-
-        {/* Card 3: Macronutrients (NPK) Status */}
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm hover:shadow-md transition-all">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              {tx("Macronutrient Mean (N-P-K)")}
-            </p>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-              <Leaf size={20} />
-            </div>
-          </div>
-          <div className="mt-3 flex items-center gap-2 text-sm font-bold text-slate-800">
-            <span className="rounded-lg bg-slate-100 px-2 py-1">N: {avgN}</span>
-            <span className="rounded-lg bg-slate-100 px-2 py-1">P: {avgP}</span>
-            <span className="rounded-lg bg-slate-100 px-2 py-1">K: {avgK}</span>
-          </div>
-          <div className="mt-3 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-3">
-            <span>{tx("Standard unit")}</span>
-            <span className="font-semibold text-slate-700">{tx("mg/kg soil")}</span>
-          </div>
-        </div>
-
-        {/* Card 4: Soil Vision / Imagery */}
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm hover:shadow-md transition-all">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              {tx("Imagery & Moisture")}
-            </p>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
-              <Camera size={20} />
-            </div>
-          </div>
-          <div className="mt-3 flex items-baseline justify-between">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-slate-900 tracking-tight">
-                {loading ? "—" : images.length}
-              </span>
-              <span className="text-xs font-medium text-slate-500">{tx("photos")}</span>
-            </div>
-            <div className="text-right text-xs">
-              <span className="font-bold text-slate-700">{avgMoist}%</span>
-              <span className="text-slate-400 block text-[10px]">{tx("Avg Moisture")}</span>
-            </div>
-          </div>
-          <div className="mt-3 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-3">
-            <span>{tx("Preprocessed 224x224")}</span>
-            <Link
-              href="/images"
-              className="font-semibold text-sky-600 hover:text-sky-700 flex items-center gap-0.5"
-            >
-              {tx("Gallery")} &rarr;
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      {/* Visual Analytics Grid: Charts Section */}
-      <div className="mt-8 grid gap-6 lg:grid-cols-2">
-        {/* Chart 1: NPK Comparison Chart */}
-        <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                <BarChart3 size={18} className="text-emerald-600" />
-                {tx("Macronutrient Benchmark Comparison")}
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {tx("Current field average vs. ideal baseline targets for fertile soil")}
-              </p>
-            </div>
-            <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-600">
-              {tx("NPK Analysis")}
-            </span>
-          </div>
-
-          {npkChartData.length > 0 ? (
-            <div className="mt-6 h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={npkChartData}
-                  margin={{ top: 10, right: 10, left: -15, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                  <XAxis
-                    dataKey="nutrient"
-                    tick={{ fontSize: 12, fill: "#64748b" }}
-                    axisLine={{ stroke: "#e2e8f0" }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11, fill: "#64748b" }}
-                    axisLine={{ stroke: "#e2e8f0" }}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#ffffff",
-                      borderRadius: "12px",
-                      border: "1px solid #e2e8f0",
-                      boxShadow: "0 10px 15px -3px rgba(0, 0, 0, 0.08)",
-                      fontSize: "12px",
-                    }}
-                  />
-                  <Legend
-                    wrapperStyle={{ fontSize: "12px", paddingTop: "12px" }}
-                  />
-                  <Bar
-                    dataKey="current"
-                    name={tx("Current Mean (mg/kg)")}
-                    fill="#059669"
-                    radius={[6, 6, 0, 0]}
-                  />
-                  <Bar
-                    dataKey="ideal"
-                    name={tx("Agronomic Target")}
-                    fill="#94a3b8"
-                    radius={[6, 6, 0, 0]}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <div className="py-20 text-center">
-              <FlaskConical size={32} className="mx-auto text-slate-300" />
-              <p className="mt-2 text-sm font-semibold text-slate-600">
-                {tx("No macronutrient records available yet.")}
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                {tx("Add your first sample to plot live benchmarks.")}
-              </p>
-            </div>
-          )}
-        </section>
-
-        {/* Chart 2: Soil pH & Moisture Distribution */}
-        <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                <TrendingUp size={18} className="text-teal-600" />
-                {tx("Soil pH & Moisture Curve")}
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {tx("Tracking chemical reaction trends across recent field samples")}
-              </p>
-            </div>
-            <span className="rounded-md bg-teal-50 px-2 py-1 text-[10px] font-bold text-teal-700">
-              {tx("Optimal: 6.0 - 7.5")}
-            </span>
-          </div>
-
-          {phTrendData.length > 0 ? (
-            <div className="mt-6 h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart
-                  data={phTrendData}
-                  margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                  <XAxis
-                    dataKey="sample"
-                    tick={{ fontSize: 11, fill: "#64748b" }}
-                    axisLine={{ stroke: "#e2e8f0" }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    domain={[4, 10]}
-                    tick={{ fontSize: 11, fill: "#64748b" }}
-                    axisLine={{ stroke: "#e2e8f0" }}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#ffffff",
-                      borderRadius: "12px",
-                      border: "1px solid #e2e8f0",
-                      boxShadow: "0 10px 15px -3px rgba(0, 0, 0, 0.08)",
-                      fontSize: "12px",
-                    }}
-                  />
-                  <Legend
-                    wrapperStyle={{ fontSize: "12px", paddingTop: "12px" }}
-                  />
-                  <ReferenceLine
-                    y={6.0}
-                    stroke="#10b981"
-                    strokeDasharray="4 4"
-                    label={{
-                      value: tx("Min Ideal (6.0)"),
-                      fill: "#10b981",
-                      fontSize: 10,
-                      position: "insideBottomLeft",
-                    }}
-                  />
-                  <ReferenceLine
-                    y={7.5}
-                    stroke="#047857"
-                    strokeDasharray="4 4"
-                    label={{
-                      value: tx("Max Ideal (7.5)"),
-                      fill: "#047857",
-                      fontSize: 10,
-                      position: "insideTopLeft",
-                    }}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="ph"
-                    name={tx("pH Level")}
-                    stroke="#0d9488"
-                    strokeWidth={2.5}
-                    dot={{ fill: "#0d9488", strokeWidth: 2, r: 4 }}
-                    activeDot={{ r: 6 }}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <div className="py-20 text-center">
-              <Activity size={32} className="mx-auto text-slate-300" />
-              <p className="mt-2 text-sm font-semibold text-slate-600">
-                {tx("No pH data recorded yet.")}
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                {tx("Add your first sample to plot live benchmarks.")}
-              </p>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* Long-Term Soil Degradation Trend Predictor Card */}
-      {trends && (
-        <section className="mt-8 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-            <div>
-              <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                <TrendingUp size={18} className="text-emerald-600" />
-                {t("degradation_title")}
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">{t("degradation_sub")}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700">
-                {tx("Samples")}: {trends.sample_count}
-              </span>
-              <span
-                className={`rounded-full px-3 py-1 text-xs font-bold ${
-                  (trends.degradation_risk_index ?? 0) >= 60
-                    ? "bg-rose-100 text-rose-800"
-                    : (trends.degradation_risk_index ?? 0) >= 30
-                    ? "bg-amber-100 text-amber-800"
-                    : "bg-emerald-100 text-emerald-800"
-                }`}
+                <FlaskConical className="w-4 h-4 text-[#C5A66A]" />
+                <span>{tx("Check Soil", { hi: "मृदा जांच करें", kn: "ಮಣ್ಣು ಪರೀಕ್ಷಿಸಿ", ta: "மண் ஆய்வு" })}</span>
+              </Link>
+              <Link
+                href="/analysis?tab=photo"
+                className="ss-btn-tactile inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#17241C] hover:bg-[#1E2E24] border border-[#29372D] text-[#E8EEE8] text-xs sm:text-sm font-semibold"
               >
-                {tx("Risk Index")}: {trends.degradation_risk_index ?? "—"} / 100 · {translateTerm(trends.risk_level)}
-              </span>
-            </div>
-          </div>
+                <Camera className="w-4 h-4 text-[#25A56A]" />
+                <span>{tx("Smart Photo Check", { hi: "फ़ोटो से जांचें" })}</span>
+              </Link>
+            </>
+          }
+        />
 
-          {trends.sample_count > 0 && (
-            <div className="mt-4 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              {(["nitrogen", "phosphorus", "potassium", "ph", "organic_matter", "moisture"] as const).map((metric) => {
-                const item = trends.trends[metric];
-                if (!item) return null;
-                const metricLabel =
-                  metric === "nitrogen" ? tx("Nitrogen (N)")
-                  : metric === "phosphorus" ? tx("Phosphorus (P)")
-                  : metric === "potassium" ? tx("Potassium (K)")
-                  : metric === "ph" ? "pH"
-                  : metric === "organic_matter" ? tx("Organic Matter")
-                  : tx("Moisture");
-                return (
-                  <div key={metric} className="rounded-xl border border-slate-200/70 bg-slate-50/70 p-3">
-                    <span className="text-[11px] font-bold uppercase text-slate-400 block">
-                      {metricLabel}
-                    </span>
-                    <span className="text-base font-extrabold text-slate-900 mt-0.5 block">
-                      {item.latest}
-                    </span>
-                    <span className="text-[11px] text-slate-500 block mt-1">
-                      {tx("Next est")}: <strong className="text-slate-800">{item.projected_next}</strong>
-                    </span>
-                    <span
-                      className={`text-[10px] font-bold uppercase mt-0.5 inline-block ${
-                        item.direction === "declining"
-                          ? "text-amber-700"
-                          : item.direction === "increasing"
-                          ? "text-emerald-700"
-                          : "text-slate-500"
-                      }`}
-                    >
-                      {translateTerm(item.direction)} ({item.slope_per_sample >= 0 ? "+" : ""}{item.slope_per_sample})
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+        {error && <ErrorState message={error} onRetry={() => void loadDashboard()} />}
 
-          {trends.recommendations.length > 0 && (
-            <div className="mt-4 rounded-xl bg-emerald-50/60 border border-emerald-100 p-3 text-xs text-emerald-950">
-              <strong className="font-bold">{tx("Trend Guidance")}: </strong>
-              {trends.recommendations.join(" ")}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Recent Field Assessments Table */}
-      <section className="mt-8 rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 p-6 gap-3">
-          <div>
-            <h3 className="font-bold text-slate-900 text-base">
-              {tx("Recent Laboratory Assessments")}
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {tx("Latest 5 analytical records persisted in relational storage")}
-            </p>
-          </div>
-          <Link
-            href="/records"
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-800"
-          >
-            <span>{tx("View All Records")}</span>
-            <ArrowRight size={14} />
-          </Link>
-        </div>
-
-        {records.length === 0 ? (
-          <div className="py-16 text-center text-sm text-slate-400">
-            {loading ? tx("Fetching soil records...") : tx("No soil assessments found. Begin a new test to generate insights.")}
-          </div>
+        {loading ? (
+          <LoadingSkeleton variant="dashboard" />
+        ) : !summary || summary.total_records === 0 ? (
+          <EmptyState
+            icon={<Sprout className="w-7 h-7" />}
+            title={tx("Start your first soil check", {
+              hi: "अपनी पहली मृदा जांच शुरू करें",
+              kn: "ನಿಮ್ಮ ಮೊದಲ ಮಣ್ಣು ಪರೀಕ್ಷೆಯನ್ನು ಪ್ರಾರಂಭಿಸಿ",
+              ta: "உங்கள் முதல் மண் பரிசோதனையைத் தொடங்குங்கள்",
+            })}
+            description={tx(
+              "Enter lab report values, paste a Soil Health Card, or take a field photo to see recommended fertilizer amounts and best crops.",
+              {
+                hi: "उर्वरक मात्रा और सर्वोत्तम फसलें देखने के लिए अपनी लैब रिपोर्ट के मान दर्ज करें, कार्ड पेस्ट करें या खेत की फ़ोटो लें।",
+              },
+            )}
+            actionLabel={tx("Check My Soil", { hi: "मृदा जांच शुरू करें" })}
+            actionHref="/analysis"
+            secondaryLabel={tx("Try Photo Check", { hi: "फ़ोटो जांच आज़माएं" })}
+            secondaryHref="/analysis?tab=photo"
+          />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50/75 border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="py-3.5 px-6">{tx("Sample ID")}</th>
-                  <th className="py-3.5 px-6">{tx("Field / Location")}</th>
-                  <th className="py-3.5 px-6">{tx("NPK (mg/kg)")}</th>
-                  <th className="py-3.5 px-6">{tx("pH Status")}</th>
-                  <th className="py-3.5 px-6">{tx("Organic Matter")}</th>
-                  <th className="py-3.5 px-6">{tx("Moisture")}</th>
-                  <th className="py-3.5 px-6">{tx("Recorded Date")}</th>
-                  <th className="py-3.5 px-6 text-right">{tx("Actions")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {records.slice(0, 5).map((record) => {
-                  const isOptimalPh = record.ph >= 6.0 && record.ph <= 7.5;
-                  return (
-                    <tr
-                      key={record.id}
-                      className="hover:bg-slate-50/60 transition-colors"
-                    >
-                      <td className="py-4 px-6 font-bold text-slate-900">
-                        <Link
-                          href={`/records?view=${record.id}`}
-                          className="hover:text-emerald-700 hover:underline"
-                        >
-                          {record.sample_code}
-                        </Link>
-                      </td>
-                      <td className="py-4 px-6 text-slate-600 font-medium">
-                        {record.farm_field || "—"}
-                      </td>
-                      <td className="py-4 px-6">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-800">
-                            N {record.nitrogen}
-                          </span>
-                          <span className="rounded bg-teal-50 px-1.5 py-0.5 text-teal-800">
-                            P {record.phosphorus}
-                          </span>
-                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">
-                            K {record.potassium}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-4 px-6">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold border ${
-                            isOptimalPh
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              : record.ph < 6.0
-                              ? "bg-amber-50 text-amber-700 border-amber-200"
-                              : "bg-blue-50 text-blue-700 border-blue-200"
-                          }`}
-                        >
-                          {record.ph.toFixed(1)} pH ·{" "}
-                          {isOptimalPh
-                            ? tx("Optimal")
-                            : record.ph < 6.0
-                            ? tx("Acidic")
-                            : tx("Alkaline")}
-                        </span>
-                      </td>
-                      <td className="py-4 px-6 text-slate-600 font-semibold">
-                        {record.organic_matter}%
-                      </td>
-                      <td className="py-4 px-6 text-slate-600 font-semibold">
-                        {record.moisture}%
-                      </td>
-                      <td className="py-4 px-6 text-slate-400 text-xs">
-                        {new Date(record.created_at).toLocaleDateString(lang === "en" ? "en-IN" : lang, {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                        })}
-                      </td>
-                      <td className="py-4 px-6 text-right">
-                        <Link
-                          href={`/records?view=${record.id}`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-emerald-700 shadow-2xs"
-                        >
-                          <Eye size={13} />
-                          <span>{tx("Advisory")}</span>
-                        </Link>
-                      </td>
-                    </tr>
-                  );
+          <div className="space-y-6">
+            {/* Editorial Executive Hero */}
+            <section className="ss-hero-banner relative overflow-hidden rounded-2xl border border-[#29372D] bg-[#111B15] text-[#E8EEE8]">
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-cover bg-center opacity-28"
+                style={{ backgroundImage: "url('/visuals/hero-farmland.jpg')" }}
+              />
+              <div
+                aria-hidden="true"
+                className="ss-hero-overlay absolute inset-0 bg-gradient-to-r from-[#090E0B] via-[#111B15]/92 to-[#174B35]/78"
+              />
+
+              <div className="relative z-10 p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                <div className="space-y-3 max-w-2xl">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="px-3 py-1 rounded-full bg-[#17241C]/90 text-[#C5A66A] border border-[#C5A66A]/35 text-[11px] font-semibold">
+                      {latestRecord?.farm_field || tx("Your Latest Soil Check", { hi: "नवीनतम मृदा जांच" })}
+                    </span>
+                    {latestRecord && (
+                      <span className="text-xs text-[#9BA99F] font-mono tabular-nums">
+                        {latestRecord.sample_code} · {formatShortDate(latestRecord.created_at)}
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="text-xl sm:text-2xl lg:text-[28px] font-semibold tracking-tight leading-snug text-[#E8EEE8]">
+                    {heroTakeaway}
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5 shrink-0">
+                  <Link
+                    href="/analysis"
+                    className="ss-btn-tactile inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#C5A66A] hover:bg-[#D2B67E] text-[#090E0B] text-xs font-bold"
+                  >
+                    <FlaskConical className="w-4 h-4" />
+                    <span>{tx("New Soil Check", { hi: "नई जांच" })}</span>
+                  </Link>
+                  <Link
+                    href="/records"
+                    className="ss-btn-tactile inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#17241C]/90 hover:bg-[#1E2E24] text-[#E8EEE8] border border-[#29372D] text-xs font-semibold"
+                  >
+                    <ClipboardList className="w-4 h-4 text-[#9BA99F]" />
+                    <span>{tx("Past Reports", { hi: "पिछली रिपोर्ट" })}</span>
+                  </Link>
+                  <Link
+                    href="/images"
+                    className="ss-btn-tactile inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#17241C]/90 hover:bg-[#1E2E24] text-[#E8EEE8] border border-[#29372D] text-xs font-semibold"
+                  >
+                    <ImageIcon className="w-4 h-4 text-[#9BA99F]" />
+                    <span>{tx("Photo Gallery", { hi: "फ़ोटो गैलरी" })}</span>
+                  </Link>
+                </div>
+              </div>
+            </section>
+
+            {/* Executive 4 KPI Row */}
+            <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <MetricCard
+                label={tx("Soil Tests", { hi: "मृदा परीक्षण", kn: "ಮಣ್ಣು ಪರೀಕ್ಷೆಗಳು", ta: "மண் சோதனைகள்" })}
+                value={summary.total_records}
+                unit={tx("reports", { hi: "रिपोर्ट" })}
+                accent="forest"
+                icon={<ClipboardList className="w-4 h-4" />}
+                href="/records"
+              />
+              <MetricCard
+                label={tx("Average Soil Health", { hi: "औसत मृदा स्वास्थ्य" })}
+                value={avgAdvisory ? Math.round(avgAdvisory.overall_shi) : "—"}
+                unit="/ 100"
+                accent="gold"
+                badgeLabel={avgAdvisory ? translateTerm(avgAdvisory.rating) : undefined}
+                badgeTone={avgAdvisory ? toneFromStatus(avgAdvisory.rating) : "neutral"}
+                tooltip={tx("Overall average across your saved soil reports.", {
+                  hi: "आपकी सभी सहेजी गई रिपोर्टों का औसत स्वास्थ्य स्कोर।",
                 })}
-              </tbody>
-            </table>
+                icon={<TrendingUp className="w-4 h-4" />}
+              />
+              <MetricCard
+                label={tx("Tracked Fields", { hi: "ट्रैक किए गए खेत" })}
+                value={trackedFieldCount || 1}
+                unit={tx("fields", { hi: "खेत" })}
+                icon={<Layers className="w-4 h-4" />}
+                href="/settings"
+              />
+              <MetricCard
+                label={tx("Field Photos", { hi: "खेत की तस्वीरें" })}
+                value={images.length}
+                unit={tx("photos", { hi: "तस्वीरें" })}
+                badgeLabel={tx("Smart Photo Check", { hi: "स्मार्ट फ़ोटो जांच" })}
+                badgeTone="optimal"
+                icon={<Camera className="w-4 h-4" />}
+                href="/images"
+              />
+            </section>
+
+            {/* Latest Test Intelligence */}
+            {latestRecord && latestAdvisory && (
+              <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                <div className="lg:col-span-5 ss-card p-6 flex flex-col justify-between gap-6">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <h2 className="text-base sm:text-lg font-semibold text-[#E8EEE8]">
+                        {tx("Latest Test Health", { hi: "नवीनतम परीक्षण स्वास्थ्य" })}
+                      </h2>
+                      <p className="text-xs text-[#9BA99F] mt-0.5 tabular-nums">
+                        {latestRecord.sample_code}
+                        {latestRecord.farm_field ? ` · ${latestRecord.farm_field}` : ""}
+                      </p>
+                    </div>
+                    <StatusBadge label={formatShortDate(latestRecord.created_at)} tone="neutral" />
+                  </div>
+
+                  <div className="py-1 flex flex-col items-center gap-3">
+                    <SoilHealthGauge
+                      score={latestAdvisory.overall_shi}
+                      rating={translateTerm(latestAdvisory.rating)}
+                      size="lg"
+                      variant="gold"
+                      subtitle={tx("Matched to your soil's nutrients & moisture", {
+                        hi: "आपकी मिट्टी के पोषक तत्वों और नमी पर आधारित",
+                      })}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleDashboardSpeak()}
+                      className="ss-btn-tactile inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#C5A66A] hover:bg-[#D2B67E] text-[#090E0B] text-xs font-bold shadow-sm"
+                    >
+                      {speaking ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                      <span>
+                        {speaking ? tx("Stop Summary Audio") : tx("Listen to Field Advisory")}
+                      </span>
+                    </button>
+                  </div>
+
+                  {(voiceNote || spokenScript) && (
+                    <div className="rounded-xl border border-[#29372D] bg-[#0D1410] p-3.5 space-y-1.5 relative">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVoiceNote("");
+                          setSpokenScript("");
+                        }}
+                        aria-label={tx("Close")}
+                        className="absolute top-2.5 right-2.5 text-[#9BA99F] hover:text-[#E8EEE8]"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                      {voiceNote && (
+                        <p className="text-[11px] font-medium text-[#C5A66A] pr-5">{voiceNote}</p>
+                      )}
+                      {spokenScript && (
+                        <div className="space-y-1">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#9BA99F]">
+                            {tx("Spoken Advisory Script")}
+                          </p>
+                          <p className="text-xs text-[#E8EEE8] leading-relaxed">{spokenScript}</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="space-y-2.5 pt-3 border-t border-[#29372D]">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C5A66A]">
+                      {tx("Key Focus Areas", { hi: "मुख्य ध्यान बिंदु" })}
+                    </p>
+                    <div className="space-y-2">
+                      {alertsAndActions.map((alert, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-xl border border-[#29372D] bg-[#17241C] p-3 flex items-start gap-2.5"
+                        >
+                          <AlertTriangle
+                            className={`w-4 h-4 shrink-0 mt-0.5 ${
+                              alert.tone === "optimal"
+                                ? "text-[#25A56A]"
+                                : alert.tone === "deficient"
+                                  ? "text-[#D96B6B]"
+                                  : "text-[#D99B38]"
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#E8EEE8]">{alert.title}</p>
+                            <p className="text-[11px] text-[#9BA99F] mt-0.5 leading-relaxed">{alert.detail}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-7 ss-card p-6 flex flex-col gap-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base sm:text-lg font-semibold text-[#E8EEE8]">
+                        {tx("Latest Test Nutrients", { hi: "नवीनतम परीक्षण पोषक तत्व" })}
+                      </h2>
+                      <p className="text-xs text-[#9BA99F] mt-0.5">
+                        {tx("From sample", { hi: "नमूना:" })}{" "}
+                        <span className="font-mono font-semibold text-[#C5A66A] tabular-nums">
+                          {latestRecord.sample_code}
+                        </span>
+                      </p>
+                    </div>
+                    <Link
+                      href="/records"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#25A56A] hover:text-[#6BD49E]"
+                    >
+                      <span>{tx("Open full report", { hi: "पूरी रिपोर्ट खोलें" })}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    <NutrientIndicator
+                      compact
+                      symbol="N"
+                      label={tx("Nitrogen — Leaf Growth", { hi: "नाइट्रोजन — पत्तियाँ" })}
+                      value={latestRecord.nitrogen}
+                      unit="mg/kg"
+                      idealRangeLabel="100 – 160 mg/kg"
+                      idealMin={100}
+                      idealMax={160}
+                      maxScale={240}
+                      status={translateTerm(latestAdvisory.parameters.nitrogen.status)}
+                    />
+                    <NutrientIndicator
+                      compact
+                      symbol="P"
+                      label={tx("Phosphorus — Roots", { hi: "फॉस्फोरस — जड़ें" })}
+                      value={latestRecord.phosphorus}
+                      unit="mg/kg"
+                      idealRangeLabel="30 – 60 mg/kg"
+                      idealMin={30}
+                      idealMax={60}
+                      maxScale={120}
+                      status={translateTerm(latestAdvisory.parameters.phosphorus.status)}
+                    />
+                    <NutrientIndicator
+                      compact
+                      symbol="K"
+                      label={tx("Potassium — Resilience", { hi: "पोटाशियम — मजबूती" })}
+                      value={latestRecord.potassium}
+                      unit="mg/kg"
+                      idealRangeLabel="40 – 140 mg/kg"
+                      idealMin={40}
+                      idealMax={140}
+                      maxScale={220}
+                      status={translateTerm(latestAdvisory.parameters.potassium.status)}
+                    />
+                    <NutrientIndicator
+                      compact
+                      symbol="pH"
+                      label={tx("Soil pH — Absorption", { hi: "मृदा pH — अवशोषण" })}
+                      value={latestRecord.ph}
+                      unit="pH"
+                      idealRangeLabel="6.0 – 7.5 pH"
+                      idealMin={6.0}
+                      idealMax={7.5}
+                      maxScale={14}
+                      status={translateTerm(latestAdvisory.parameters.ph.status)}
+                    />
+                    <NutrientIndicator
+                      compact
+                      symbol="OM"
+                      label={tx("Organic Matter", { hi: "जैविक पदार्थ" })}
+                      value={latestRecord.organic_matter}
+                      unit="%"
+                      idealRangeLabel="2.5 – 5.0 %"
+                      idealMin={2.5}
+                      idealMax={5.0}
+                      maxScale={10}
+                      status={translateTerm(latestAdvisory.parameters.organic_matter.status)}
+                    />
+                    <NutrientIndicator
+                      compact
+                      symbol="H2O"
+                      label={tx("Soil Moisture", { hi: "मिट्टी की नमी" })}
+                      value={latestRecord.moisture}
+                      unit="%"
+                      idealRangeLabel="18 – 35 %"
+                      idealMin={18}
+                      idealMax={35}
+                      maxScale={70}
+                      status={translateTerm(latestAdvisory.parameters.moisture.status)}
+                    />
+                  </div>
+
+                  <div className="mt-auto pt-4 border-t border-[#29372D] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C5A66A]">
+                        {tx("What To Do Next")}
+                      </p>
+                      <span className="text-[11px] text-[#9BA99F]">{tx("kg / hectare")}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <div className="rounded-xl border border-[#29372D] bg-[#17241C] px-3.5 py-2.5">
+                        <p className="text-[11px] text-[#9BA99F] truncate">{tx("Urea (For Leaf Growth)")}</p>
+                        <p className="text-base font-bold text-[#E8EEE8] tabular-nums mt-0.5">
+                          {latestAdvisory.fertilizer_recommendations.recommended_urea_kg_ha}{" "}
+                          <span className="text-[11px] font-normal text-[#9BA99F]">kg/ha</span>
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-[#29372D] bg-[#17241C] px-3.5 py-2.5">
+                        <p className="text-[11px] text-[#9BA99F] truncate">{tx("DAP (For Strong Roots)")}</p>
+                        <p className="text-base font-bold text-[#E8EEE8] tabular-nums mt-0.5">
+                          {latestAdvisory.fertilizer_recommendations.recommended_dap_kg_ha}{" "}
+                          <span className="text-[11px] font-normal text-[#9BA99F]">kg/ha</span>
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-[#29372D] bg-[#17241C] px-3.5 py-2.5">
+                        <p className="text-[11px] text-[#9BA99F] truncate">{tx("MOP (For Crop Resilience)")}</p>
+                        <p className="text-base font-bold text-[#E8EEE8] tabular-nums mt-0.5">
+                          {latestAdvisory.fertilizer_recommendations.recommended_mop_kg_ha}{" "}
+                          <span className="text-[11px] font-normal text-[#9BA99F]">kg/ha</span>
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* Analytics Charts Row */}
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-6">
+                <ChartCard
+                  title={tx("Average Soil Health", { hi: "औसत मृदा स्वास्थ्य" })}
+                  subtitle={tx("Your Field's Average Nutrients vs. healthy crop target.", {
+                    hi: "आपके खेतों के औसत पोषक तत्व बनाम स्वस्थ लक्ष्य।",
+                  })}
+                  scopeTag={txf("{count} tests combined", { count: summary.total_records })}
+                >
+                  {mounted && meanComparisonChartData.length > 0 ? (
+                    <div className="h-[260px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={meanComparisonChartData} margin={{ top: 10, right: 12, left: 0, bottom: 5 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} />
+                          <XAxis dataKey="nutrient" tick={{ fill: chartTickColor, fontSize: 12 }} axisLine={{ stroke: chartAxisStroke }} />
+                          <YAxis tick={{ fill: chartTickColor, fontSize: 12 }} axisLine={{ stroke: chartAxisStroke }} unit=" mg/kg" width={74} />
+                          <Tooltip
+                            contentStyle={chartTooltipStyle}
+                            itemStyle={{ color: chartTooltipItemColor }}
+                            labelStyle={{ color: chartTooltipLabelColor, fontWeight: 600 }}
+                          />
+                          <Legend wrapperStyle={{ fontSize: "12px", color: chartTickColor }} />
+                          <Bar
+                            dataKey="average"
+                            name={tx("Your Field Average (mg/kg)", { hi: "खेत औसत (mg/kg)" })}
+                            fill="#25A56A"
+                            radius={[6, 6, 0, 0]}
+                          />
+                          <Bar
+                            dataKey="targetMidpoint"
+                            name={tx("Healthy Target (mg/kg)", { hi: "स्वस्थ लक्ष्य (mg/kg)" })}
+                            fill="#C5A66A"
+                            radius={[6, 6, 0, 0]}
+                          />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  ) : null}
+                </ChartCard>
+              </div>
+
+              <div className="lg:col-span-6">
+                <ChartCard
+                  title={tx("Soil pH & Moisture Over Time", { hi: "समय के साथ pH और नमी" })}
+                  subtitle={tx("How soil acidity and water holding have shifted across your recent tests.", {
+                    hi: "हाल के परीक्षणों में pH और नमी में बदलाव।",
+                  })}
+                  scopeTag={txf("{count} recent tests", { count: historicalChartData.length })}
+                >
+                  {mounted && historicalChartData.length > 0 ? (
+                    <div className="h-[260px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart data={historicalChartData} margin={{ top: 10, right: 12, left: 0, bottom: 5 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} />
+                          <XAxis dataKey="label" tick={{ fill: chartTickColor, fontSize: 11 }} axisLine={{ stroke: chartAxisStroke }} />
+                          <YAxis yAxisId="ph" domain={[0, 14]} tick={{ fill: chartTooltipLabelColor, fontSize: 12 }} axisLine={{ stroke: chartAxisStroke }} width={40} />
+                          <YAxis
+                            yAxisId="moisture"
+                            orientation="right"
+                            domain={[0, 100]}
+                            unit="%"
+                            tick={{ fill: "#25A56A", fontSize: 12 }}
+                            axisLine={{ stroke: chartAxisStroke }}
+                            width={48}
+                          />
+                          <Tooltip
+                            contentStyle={chartTooltipStyle}
+                            itemStyle={{ color: chartTooltipItemColor }}
+                            labelStyle={{ color: chartTooltipLabelColor, fontWeight: 600 }}
+                          />
+                          <Legend wrapperStyle={{ fontSize: "12px", color: chartTickColor }} />
+                          <Line
+                            yAxisId="ph"
+                            type="monotone"
+                            dataKey="ph"
+                            name={tx("Soil pH (0–14)")}
+                            stroke="#C5A66A"
+                            strokeWidth={2.5}
+                            dot={{ r: 3.5, fill: "#C5A66A" }}
+                          />
+                          <Line
+                            yAxisId="moisture"
+                            type="monotone"
+                            dataKey="moisture"
+                            name={tx("Moisture (%)")}
+                            stroke="#25A56A"
+                            strokeWidth={2.5}
+                            dot={{ r: 3.5, fill: "#25A56A" }}
+                          />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  ) : (
+                    <div className="h-[260px] flex items-center justify-center text-sm text-[#9BA99F]">
+                      {tx("Add at least two tests to see trends over time.", {
+                        hi: "प्रवृत्ति देखने के लिए कम से कम दो परीक्षण जोड़ें।",
+                      })}
+                    </div>
+                  )}
+                </ChartCard>
+              </div>
+            </section>
+
+            {/* Bottom Row: Top Crops + Recent Reports */}
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-7 ss-card p-6 space-y-4">
+                <div>
+                  <h2 className="text-base sm:text-lg font-semibold text-[#E8EEE8]">
+                    {tx("Best Crops for Your Soil", { hi: "आपकी मिट्टी के लिए सर्वोत्तम फसलें" })}
+                  </h2>
+                  <p className="text-xs text-[#9BA99F] mt-0.5">
+                    {tx("Matched to your soil's nutrients & moisture.", {
+                      hi: "आपकी मिट्टी के पोषक तत्वों और नमी के अनुसार उपयुक्त फसलें।",
+                    })}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                  {topCrops.map((crop) => (
+                    <CropRecommendationCard key={crop.id} crop={crop} compact />
+                  ))}
+                </div>
+              </div>
+
+              <div className="lg:col-span-5 ss-card p-6 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base sm:text-lg font-semibold text-[#E8EEE8]">
+                      {tx("Recent Reports", { hi: "हालिया रिपोर्ट" })}
+                    </h2>
+                    <p className="text-xs text-[#9BA99F] mt-0.5">
+                      {tx("Your latest saved soil tests", { hi: "आपके नवीनतम सहेजे गए मृदा परीक्षण" })}
+                    </p>
+                  </div>
+                  <Link
+                    href="/records"
+                    className="text-xs font-semibold text-[#25A56A] hover:text-[#6BD49E] inline-flex items-center gap-1"
+                  >
+                    <span>{tx("See all", { hi: "सभी देखें" })}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+
+                <div className="space-y-2.5">
+                  {summary.recent.map((item) => (
+                    <Link
+                      key={item.id}
+                      href="/records"
+                      className="block rounded-xl border border-[#29372D] bg-[#17241C] hover:border-[#36493B] hover:bg-[#1C2C22] px-4 py-3 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[#E8EEE8] truncate tabular-nums">
+                            {item.sample_code}
+                            {item.farm_field ? ` · ${item.farm_field}` : ""}
+                          </p>
+                          <p className="text-[11px] text-[#9BA99F] mt-0.5 tabular-nums">
+                            N: {item.nitrogen} · P: {item.phosphorus} · K: {item.potassium} mg/kg · pH {item.ph}
+                          </p>
+                        </div>
+                        <span className="text-[11px] text-[#C5A66A] shrink-0 tabular-nums">
+                          {formatShortDate(item.created_at)}
+                        </span>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            </section>
           </div>
         )}
-      </section>
+      </div>
     </DashboardLayout>
   );
 }

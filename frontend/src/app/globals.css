@@ -311,7 +311,9 @@ html[data-theme="light"] .hover\:bg-\[\#1E2E24\]:hover {
 html[data-theme="light"] .bg-\[\#12261C\],
 html[data-theme="light"] .bg-\[\#123325\],
 html[data-theme="light"] .bg-\[\#123325\]\/70,
-html[data-theme="light"] .bg-\[\#112A1F\] {
+html[data-theme="light"] .bg-\[\#112A1F\],
+html[data-theme="light"] .bg-\[\#174B35\]\/35,
+html[data-theme="light"] .bg-\[\#174B35\]\/70 {
   background-color: #E7F6ED;
 }
 
@@ -384,16 +386,29 @@ html[data-theme="light"] .text-\[\#6BD49E\] {
   color: #147A4B;
 }
 
-/* Preserve bright ink inside intentionally dark Forest / Crimson CTA surfaces */
-html[data-theme="light"] [class*="bg-[#174B35]"],
-html[data-theme="light"] [class*="bg-[#174B35]"] .text-\[\#E8EEE8\],
-html[data-theme="light"] [class*="bg-[#1E6044]"],
-html[data-theme="light"] [class*="bg-[#1E6044]"] .text-\[\#E8EEE8\],
+/* Preserve bright ink strictly inside solid/high-opacity Forest & Crimson CTA surfaces */
+html[data-theme="light"] .bg-\[\#174B35\],
+html[data-theme="light"] .bg-\[\#174B35\] .text-\[\#E8EEE8\],
+html[data-theme="light"] .bg-\[\#174B35\]\/95,
+html[data-theme="light"] .bg-\[\#174B35\]\/95 .text-\[\#E8EEE8\],
+html[data-theme="light"] .bg-\[\#174B35\]\/85,
+html[data-theme="light"] .bg-\[\#174B35\]\/85 .text-\[\#E8EEE8\],
+html[data-theme="light"] .bg-\[\#174B35\]\/80,
+html[data-theme="light"] .bg-\[\#174B35\]\/80 .text-\[\#E8EEE8\],
+html[data-theme="light"] .bg-\[\#174B35\]\/75,
+html[data-theme="light"] .bg-\[\#174B35\]\/75 .text-\[\#E8EEE8\],
+html[data-theme="light"] .bg-\[\#174B35\]\/60,
+html[data-theme="light"] .bg-\[\#174B35\]\/60 .text-\[\#E8EEE8\],
+html[data-theme="light"] .bg-\[\#1E6044\],
+html[data-theme="light"] .bg-\[\#1E6044\] .text-\[\#E8EEE8\],
 html[data-theme="light"] .bg-\[\#B84347\] {
   color: #FFFFFF;
 }
 
-html[data-theme="light"] [class*="bg-[#174B35]"] .text-\[\#C5A66A\] {
+html[data-theme="light"] .bg-\[\#174B35\] .text-\[\#C5A66A\],
+html[data-theme="light"] .bg-\[\#174B35\]\/80 .text-\[\#C5A66A\],
+html[data-theme="light"] .bg-\[\#174B35\]\/85 .text-\[\#C5A66A\],
+html[data-theme="light"] .bg-\[\#174B35\]\/75 .text-\[\#C5A66A\] {
   color: #F3D487;
 }
 

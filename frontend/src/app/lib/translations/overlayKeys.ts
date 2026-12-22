@@ -612,6 +612,13 @@ export const OVERLAY_EN = {
   "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.": "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.",
   "Install on your phone for faster field access & camera use": "Install on your phone for faster field access & camera use",
   "Install App": "Install App",
+  "Choose Light or Dark mode across every screen.": "Choose Light or Dark mode across every screen.",
+  "Light Mode": "Light Mode",
+  "Dark Mode": "Dark Mode",
+  "Light": "Light",
+  "Dark": "Dark",
+  "Switch to Light Mode": "Switch to Light Mode",
+  "Switch to Dark Mode": "Switch to Dark Mode",
 } as const;
 
 export type OverlayKey = keyof typeof OVERLAY_EN;

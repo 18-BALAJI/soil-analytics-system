@@ -37,7 +37,7 @@ export default function ThemeToggle({
             <Sun className="w-4 h-4" />
           </span>
           <span className="min-w-0">
-            <span className="block text-sm font-semibold">{tx("Day Mode")}</span>
+            <span className="block text-sm font-semibold">{tx("Light Mode")}</span>
             <span className="block text-xs opacity-80 mt-0.5 leading-relaxed">
               {tx("Bright outdoor-friendly display")}
             </span>
@@ -65,7 +65,7 @@ export default function ThemeToggle({
             <Moon className="w-4 h-4" />
           </span>
           <span className="min-w-0">
-            <span className="block text-sm font-semibold">{tx("Night Mode")}</span>
+            <span className="block text-sm font-semibold">{tx("Dark Mode")}</span>
             <span className="block text-xs opacity-80 mt-0.5 leading-relaxed">
               {tx("Low-glare Midnight Earth display")}
             </span>
@@ -85,8 +85,8 @@ export default function ThemeToggle({
         type="button"
         onClick={() => setTheme("light")}
         aria-pressed={theme === "light"}
-        title={tx("Switch to Day Mode")}
-        aria-label={tx("Switch to Day Mode")}
+        title={tx("Switch to Light Mode")}
+        aria-label={tx("Switch to Light Mode")}
         className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors ${
           theme === "light"
             ? "bg-[#174B35] text-white shadow-xs"
@@ -94,14 +94,14 @@ export default function ThemeToggle({
         }`}
       >
         <Sun className="w-3.5 h-3.5" />
-        <span className="hidden md:inline">{tx("Day")}</span>
+        <span className="hidden md:inline">{tx("Light")}</span>
       </button>
       <button
         type="button"
         onClick={() => setTheme("dark")}
         aria-pressed={theme === "dark"}
-        title={tx("Switch to Night Mode")}
-        aria-label={tx("Switch to Night Mode")}
+        title={tx("Switch to Dark Mode")}
+        aria-label={tx("Switch to Dark Mode")}
         className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors ${
           theme === "dark"
             ? "bg-[#174B35] text-[#E8EEE8] shadow-xs"
@@ -109,7 +109,7 @@ export default function ThemeToggle({
         }`}
       >
         <Moon className="w-3.5 h-3.5" />
-        <span className="hidden md:inline">{tx("Night")}</span>
+        <span className="hidden md:inline">{tx("Dark")}</span>
       </button>
     </div>
   );

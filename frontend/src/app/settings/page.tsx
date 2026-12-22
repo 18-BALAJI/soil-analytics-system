@@ -202,7 +202,7 @@ export default function SettingsPage() {
             {/* Left Column: Personal Profile & Security */}
             <div className="lg:col-span-5 space-y-6">
               <section className="ss-card overflow-hidden">
-                <div className="bg-gradient-to-br from-[#0B140F] via-[#111B15] to-[#174B35]/80 text-[#E8EEE8] p-6 flex items-center gap-4 border-b border-[#29372D]">
+                <div className="ss-hero-banner bg-gradient-to-br from-[#0B140F] via-[#111B15] to-[#174B35]/80 text-[#E8EEE8] p-6 flex items-center gap-4 border-b border-[#29372D]">
                   <div className="w-14 h-14 rounded-xl bg-[#174B35] border border-[#C5A66A]/45 text-[#C5A66A] text-lg font-bold flex items-center justify-center shrink-0">
                     {user.full_name
                       .split(" ")
@@ -279,7 +279,7 @@ export default function SettingsPage() {
                 </div>
               </section>
 
-              {/* Day / Night Appearance Preference */}
+              {/* Light / Dark Appearance Preference */}
               <section className="ss-card p-6 space-y-4">
                 <div className="flex items-start gap-3">
                   <div className="w-10 h-10 rounded-lg bg-[#174B35]/70 border border-[#25A56A]/30 text-[#C5A66A] flex items-center justify-center shrink-0">
@@ -290,7 +290,7 @@ export default function SettingsPage() {
                       {tx("Appearance")}
                     </h3>
                     <p className="text-xs text-[#9BA99F] mt-0.5 leading-relaxed">
-                      {tx("Choose Day (Light) or Night (Dark) mode across every screen.")}
+                      {tx("Choose Light or Dark mode across every screen.")}
                     </p>
                   </div>
                 </div>

@@ -520,6 +520,13 @@ export const OVERLAY_GU: OverlayLocale = {
   "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.": "iPhone પર SoilSense AI ઇન્સ્ટોલ કરવા Share → Add to Home Screen ટૅપ કરો.",
   "Install on your phone for faster field access & camera use": "ઝડપી ફીલ્ડ ઉપયોગ અને કેમેરા માટે તમારા ફોન પર ઇન્સ્ટોલ કરો",
   "Install App": "એપ ઇન્સ્ટોલ કરો",
+  "Choose Light or Dark mode across every screen.": "દરેક સ્ક્રીન માટે લાઇટ અથવા ડાર્ક મોડ પસંદ કરો.",
+  "Light Mode": "લાઇટ મોડ",
+  "Dark Mode": "ડાર્ક મોડ",
+  "Light": "લાઇટ",
+  "Dark": "ડાર્ક",
+  "Switch to Light Mode": "લાઇટ મોડ પર જાઓ",
+  "Switch to Dark Mode": "ડાર્ક મોડ પર જાઓ",
 };
 
 export const OVERLAY_PA: OverlayLocale = {
@@ -1041,6 +1048,13 @@ export const OVERLAY_PA: OverlayLocale = {
   "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.": "iPhone ਤੇ SoilSense AI ਇੰਸਟਾਲ ਕਰਨ ਲਈ Share → Add to Home Screen ਟੈਪ ਕਰੋ।",
   "Install on your phone for faster field access & camera use": "ਤੇਜ਼ ਖੇਤ ਪਹੁੰਚ ਅਤੇ ਕੈਮਰੇ ਦੀ ਵਰਤੋਂ ਲਈ ਫ਼ੋਨ ਤੇ ਇੰਸਟਾਲ ਕਰੋ",
   "Install App": "ਐਪ ਇੰਸਟਾਲ ਕਰੋ",
+  "Choose Light or Dark mode across every screen.": "ਹਰ ਸਕ੍ਰੀਨ ਲਈ ਲਾਈਟ ਜਾਂ ਡਾਰਕ ਮੋਡ ਚੁਣੋ।",
+  "Light Mode": "ਲਾਈਟ ਮੋਡ",
+  "Dark Mode": "ਡਾਰਕ ਮੋਡ",
+  "Light": "ਲਾਈਟ",
+  "Dark": "ਡਾਰਕ",
+  "Switch to Light Mode": "ਲਾਈਟ ਮੋਡ ਵਿੱਚ ਬਦਲੋ",
+  "Switch to Dark Mode": "ਡਾਰਕ ਮੋਡ ਵਿੱਚ ਬਦਲੋ",
 };
 
 export const OVERLAY_UR: OverlayLocale = {
@@ -1558,4 +1572,11 @@ export const OVERLAY_UR: OverlayLocale = {
   "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.": "iPhone پر SoilSense AI انسٹال کرنے کے لیے Share → Add to Home Screen پر ٹیپ کریں۔",
   "Install on your phone for faster field access & camera use": "فوری رسائی اور کیمرے کے استعمال کے لیے اپنے فون پر انسٹال کریں",
   "Install App": "ایپ انسٹال کریں",
+  "Choose Light or Dark mode across every screen.": "ہر اسکرین کے لیے لائٹ یا ڈارک موڈ منتخب کریں۔",
+  "Light Mode": "لائٹ موڈ",
+  "Dark Mode": "ڈارک موڈ",
+  "Light": "لائٹ",
+  "Dark": "ڈارک",
+  "Switch to Light Mode": "لائٹ موڈ پر جائیں",
+  "Switch to Dark Mode": "ڈارک موڈ پر جائیں",
 };

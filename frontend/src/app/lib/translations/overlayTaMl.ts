@@ -523,6 +523,13 @@ export const OVERLAY_TA: OverlayLocale = {
   "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.": "iPhone-இல் SoilSense AI நிறுவ Share → Add to Home Screen தட்டவும்.",
   "Install on your phone for faster field access & camera use": "வேகமான வயல் பயன்பாட்டிற்கும் கேமராவிற்கும் உங்கள் போனில் நிறுவவும்",
   "Install App": "செயலியை நிறுவுக",
+  "Choose Light or Dark mode across every screen.": "எல்லா திரைகளுக்கும் லைட் அல்லது டார்க் பயன்முறையைத் தேர்ந்தெடுக்கவும்.",
+  "Light Mode": "லைட் பயன்முறை",
+  "Dark Mode": "டார்க் பயன்முறை",
+  "Light": "லைட்",
+  "Dark": "டார்க்",
+  "Switch to Light Mode": "லைட் பயன்முறைக்கு மாறவும்",
+  "Switch to Dark Mode": "டார்க் பயன்முறைக்கு மாறவும்",
 };
 
 export const OVERLAY_ML: OverlayLocale = {
@@ -1048,4 +1055,11 @@ export const OVERLAY_ML: OverlayLocale = {
   "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.": "iPhone-ൽ SoilSense AI ഇൻസ്റ്റാൾ ചെയ്യാൻ Share → Add to Home Screen ടാപ്പ് ചെയ്യുക.",
   "Install on your phone for faster field access & camera use": "വേഗത്തിലുള്ള ഫീൽഡ് ഉപയോഗത്തിനും ക്യാമറയ്ക്കുമായി ഫോണിൽ ഇൻസ്റ്റാൾ ചെയ്യുക",
   "Install App": "ആപ്പ് ഇൻസ്റ്റാൾ ചെയ്യുക",
+  "Choose Light or Dark mode across every screen.": "എല്ലാ സ്ക്രീനുകളിലും ലൈറ്റ് അല്ലെങ്കിൽ ഡാർക്ക് മോഡ് തിരഞ്ഞെടുക്കുക.",
+  "Light Mode": "ലൈറ്റ് മോഡ്",
+  "Dark Mode": "ഡാർക്ക് മോഡ്",
+  "Light": "ലൈറ്റ്",
+  "Dark": "ഡാർക്ക്",
+  "Switch to Light Mode": "ലൈറ്റ് മോഡിലേക്ക് മാറുക",
+  "Switch to Dark Mode": "ഡാർക്ക് മോഡിലേക്ക് മാറുക",
 };

@@ -515,6 +515,13 @@ export const OVERLAY_BN: OverlayLocale = {
   "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.": "iPhone-এ SoilSense AI ইনস্টল করতে Share → Add to Home Screen ট্যাপ করুন।",
   "Install on your phone for faster field access & camera use": "দ্রুত মাঠ পর্যায়ের ব্যবহার ও ক্যামেরার জন্য ফোনে ইনস্টল করুন",
   "Install App": "অ্যাপ ইনস্টল করুন",
+  "Choose Light or Dark mode across every screen.": "প্রতিটি স্ক্রিনের জন্য লাইট বা ডার্ক মোড বেছে নিন।",
+  "Light Mode": "লাইট মোড",
+  "Dark Mode": "ডার্ক মোড",
+  "Light": "লাইট",
+  "Dark": "ডার্ক",
+  "Switch to Light Mode": "লাইট মোডে যান",
+  "Switch to Dark Mode": "ডার্ক মোডে যান",
 };
 
 export const OVERLAY_OR: OverlayLocale = {
@@ -1032,6 +1039,13 @@ export const OVERLAY_OR: OverlayLocale = {
   "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.": "iPhone ରେ SoilSense AI ଇନଷ୍ଟଲ୍ କରିବାକୁ Share → Add to Home Screen ଟ୍ୟାପ୍ କରନ୍ତୁ।",
   "Install on your phone for faster field access & camera use": "ଦ୍ରୁତ ବ୍ୟବହାର ଏବଂ କ୍ୟାମେରା ପାଇଁ ଆପଣଙ୍କ ଫୋନରେ ଇନଷ୍ଟଲ୍ କରନ୍ତୁ",
   "Install App": "ଆପ୍ ଇନଷ୍ଟଲ୍ କରନ୍ତୁ",
+  "Choose Light or Dark mode across every screen.": "ପ୍ରତି ସ୍କ୍ରିନ୍ ପାଇଁ ଲାଇଟ୍ କିମ୍ବା ଡାର୍କ୍ ମୋଡ୍ ବାଛନ୍ତୁ।",
+  "Light Mode": "ଲାଇଟ୍ ମୋଡ୍",
+  "Dark Mode": "ଡାର୍କ୍ ମୋଡ୍",
+  "Light": "ଲାଇଟ୍",
+  "Dark": "ଡାର୍କ୍",
+  "Switch to Light Mode": "ଲାଇଟ୍ ମୋଡ୍‌କୁ ବଦଳାନ୍ତୁ",
+  "Switch to Dark Mode": "ଡାର୍କ୍ ମୋଡ୍‌କୁ ବଦଳାନ୍ତୁ",
 };
 
 export const OVERLAY_AS: OverlayLocale = {
@@ -1549,4 +1563,11 @@ export const OVERLAY_AS: OverlayLocale = {
   "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.": "iPhone ত SoilSense AI ইনষ্টল কৰিবলৈ Share → Add to Home Screen টেপ কৰক।",
   "Install on your phone for faster field access & camera use": "দ্ৰুত ব্যৱহাৰ আৰু কেমেৰাৰ বাবে আপোনাৰ ফোনত ইনষ্টল কৰক",
   "Install App": "এপ ইনষ্টল কৰক",
+  "Choose Light or Dark mode across every screen.": "প্ৰতিখন স্ক্ৰীনৰ বাবে লাইট বা ডাৰ্ক ম’ড বাছনি কৰক।",
+  "Light Mode": "লাইট ম’ড",
+  "Dark Mode": "ডাৰ্ক ম’ড",
+  "Light": "লাইট",
+  "Dark": "ডাৰ্ক",
+  "Switch to Light Mode": "লাইট ম’ডলৈ যাওক",
+  "Switch to Dark Mode": "ডাৰ্ক ম’ডলৈ যাওক",
 };

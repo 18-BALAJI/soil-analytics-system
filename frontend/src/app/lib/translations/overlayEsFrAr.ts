@@ -544,6 +544,13 @@ export const OVERLAY_ES: OverlayLocale = {
   "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.": "Toca Compartir → Añadir a pantalla de inicio para instalar SoilSense AI en iPhone.",
   "Install on your phone for faster field access & camera use": "Instala en tu teléfono para acceso rápido y uso de cámara en campo",
   "Install App": "Instalar App",
+  "Choose Light or Dark mode across every screen.": "Elige el modo Claro u Oscuro en todas las pantallas.",
+  "Light Mode": "Modo Claro",
+  "Dark Mode": "Modo Oscuro",
+  "Light": "Claro",
+  "Dark": "Oscuro",
+  "Switch to Light Mode": "Cambiar a modo Claro",
+  "Switch to Dark Mode": "Cambiar a modo Oscuro",
 };
 
 export const OVERLAY_FR: OverlayLocale = {
@@ -1089,6 +1096,13 @@ export const OVERLAY_FR: OverlayLocale = {
   "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.": "Appuyez sur Partager → Sur l'écran d'accueil pour installer SoilSense AI sur iPhone.",
   "Install on your phone for faster field access & camera use": "Installez sur votre téléphone pour un accès rapide sur le terrain",
   "Install App": "Installer l'application",
+  "Choose Light or Dark mode across every screen.": "Choisissez le mode Clair ou Sombre sur tous les écrans.",
+  "Light Mode": "Mode Clair",
+  "Dark Mode": "Mode Sombre",
+  "Light": "Clair",
+  "Dark": "Sombre",
+  "Switch to Light Mode": "Passer en mode Clair",
+  "Switch to Dark Mode": "Passer en mode Sombre",
 };
 
 export const OVERLAY_AR: OverlayLocale = {
@@ -1618,4 +1632,11 @@ export const OVERLAY_AR: OverlayLocale = {
   "Tap Share → Add to Home Screen to install SoilSense AI on iPhone.": "اضغط على مشاركة ← إضافة إلى الشاشة الرئيسية لتثبيت SoilSense AI على iPhone.",
   "Install on your phone for faster field access & camera use": "ثبّت التطبيق على هاتفك لوصول أسرع واستخدام الكاميرا في الحقل",
   "Install App": "تثبيت التطبيق",
+  "Choose Light or Dark mode across every screen.": "اختر الوضع الفاتح أو الداكن عبر جميع الشاشات.",
+  "Light Mode": "الوضع الفاتح",
+  "Dark Mode": "الوضع الداكن",
+  "Light": "فاتح",
+  "Dark": "داكن",
+  "Switch to Light Mode": "التبديل إلى الوضع الفاتح",
+  "Switch to Dark Mode": "التبديل إلى الوضع الداكن",
 };

@@ -523,3 +523,22 @@ def test_google_oauth_providers_and_callback_flow(monkeypatch):
         db.commit()
         db.close()
         client.close()
+
+
+def test_cloud_database_url_and_frontend_cors_normalization():
+    from backend.app.core.config import Settings
+
+    s1 = Settings(
+        DATABASE_URL="postgres://user:pass@dpg-host:5432/soil_ai_db",
+        FRONTEND_URL="https://soilsense-ai.vercel.app/",
+        APP_ENV="development",
+    )
+    assert s1.DATABASE_URL == "postgresql+psycopg://user:pass@dpg-host:5432/soil_ai_db"
+    assert "https://soilsense-ai.vercel.app" in s1.cors_origin_list
+
+    s2 = Settings(
+        DATABASE_URL="postgresql://user:pass@neon-host/soil_ai_db?sslmode=require",
+        FRONTEND_URL="https://soil-app.vercel.app",
+        APP_ENV="development",
+    )
+    assert s2.DATABASE_URL == "postgresql+psycopg://user:pass@neon-host/soil_ai_db?sslmode=require"

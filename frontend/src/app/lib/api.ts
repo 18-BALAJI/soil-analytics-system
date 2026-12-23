@@ -342,9 +342,9 @@ async function fetchApi(path: string, init?: RequestInit): Promise<Response> {
   return fetch(`${API_REQUEST_BASE}${path}`, { ...init, headers, credentials: "include" });
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, timeoutMs = 60000): Promise<T> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 25000);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
     response = await fetchApi(path, { ...init, signal: controller.signal });
@@ -358,7 +358,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (response.status === 401 && path !== "/api/auth/refresh" && (path === "/api/auth/me" || !path.startsWith("/api/auth/"))) {
     const refreshed = await fetchApi("/api/auth/refresh", { method: "POST" }).catch(() => null);
-    if (refreshed?.ok) return request<T>(path, init);
+    if (refreshed?.ok) return request<T>(path, init, timeoutMs);
   }
   if (!response.ok) {
     let detail = "Request failed. Please try again.";
@@ -647,10 +647,14 @@ export const assessmentsApi = {
     const form = new FormData();
     form.append("file", file);
     form.append("target", target);
-    return request<ImageScreenResult>("/api/assessments/image-screen", {
-      method: "POST",
-      body: form,
-    });
+    return request<ImageScreenResult>(
+      "/api/assessments/image-screen",
+      {
+        method: "POST",
+        body: form,
+      },
+      65000,
+    );
   },
 };
 

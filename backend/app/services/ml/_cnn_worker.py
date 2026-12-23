@@ -24,8 +24,10 @@ def main() -> int:
         choices=[
             "soil_predict",
             "soil_gradcam",
+            "soil_both",
             "foliar_predict",
             "foliar_gradcam",
+            "foliar_both",
             "shap_fertility",
             "shap_npk",
         ],
@@ -47,6 +49,10 @@ def main() -> int:
         from backend.app.services.ml.cnn_soil_classifier import generate_gradcam_overlay
 
         result = generate_gradcam_overlay(image_path, artifacts_dir=artifacts_dir)
+    elif args.task == "soil_both":
+        from backend.app.services.ml.cnn_soil_classifier import predict_and_gradcam_soil_cnn
+
+        result = predict_and_gradcam_soil_cnn(image_path, artifacts_dir=artifacts_dir)
     elif args.task == "foliar_predict":
         from backend.app.services.ml.cnn_foliar_classifier import predict_foliar_cnn
 
@@ -55,6 +61,10 @@ def main() -> int:
         from backend.app.services.ml.cnn_foliar_classifier import generate_foliar_gradcam_overlay
 
         result = generate_foliar_gradcam_overlay(image_path, artifacts_dir=artifacts_dir)
+    elif args.task == "foliar_both":
+        from backend.app.services.ml.cnn_foliar_classifier import predict_and_gradcam_foliar_cnn
+
+        result = predict_and_gradcam_foliar_cnn(image_path, artifacts_dir=artifacts_dir)
     elif args.task == "shap_fertility":
         from backend.app.services.ml.explainability import explain_soil_fertility
 
@@ -74,6 +84,9 @@ def main() -> int:
     if "png_bytes" in result:
         raw = result.pop("png_bytes")
         result["png_b64"] = base64.b64encode(raw).decode("ascii") if raw else None
+    if isinstance(result.get("gradcam"), dict) and "png_bytes" in result["gradcam"]:
+        raw = result["gradcam"].pop("png_bytes")
+        result["gradcam"]["png_b64"] = base64.b64encode(raw).decode("ascii") if raw else None
 
     print(json.dumps(result))
     return 0

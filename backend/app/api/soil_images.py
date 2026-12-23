@@ -116,7 +116,7 @@ def to_response(image: SoilImage) -> dict:
 
 
 @router.post("/upload", response_model=SoilImageResponse, status_code=status.HTTP_201_CREATED)
-async def upload_soil_image(
+def upload_soil_image(
     user: CurrentUser,
     file: UploadFile = File(...),
     soil_id: int | None = None,
@@ -132,7 +132,7 @@ async def upload_soil_image(
         if not _can_see_all(user) and linked_record.owner_id != user.id:
             raise HTTPException(status_code=404, detail="Associated soil record not found.")
 
-    content = await file.read()
+    content = file.file.read()
     max_size = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
 
     try:

@@ -35,10 +35,8 @@ from backend.app.services.image_processing import (
     validate_soil_image,
 )
 from backend.app.services.ml import (
-    generate_foliar_gradcam_overlay,
-    generate_gradcam_overlay,
-    predict_foliar_cnn,
-    predict_soil_cnn,
+    predict_and_gradcam_foliar_cnn,
+    predict_and_gradcam_soil_cnn,
     run_multimodal_fusion,
 )
 from backend.app.services.soil_advisory import evaluate_soil_health
@@ -61,7 +59,7 @@ def get_db():
 
 
 @router.post("/full", status_code=status.HTTP_201_CREATED)
-async def create_full_soil_assessment(
+def create_full_soil_assessment(
     user: CurrentUser,
     sample_code: str = Form(...),
     farm_field: str | None = Form(default=None),
@@ -116,7 +114,7 @@ async def create_full_soil_assessment(
     if file is not None and file.filename:
         if file.content_type not in {"image/jpeg", "image/png", "application/octet-stream"}:
             raise HTTPException(status_code=415, detail="Only JPEG and PNG images are supported.")
-        image_bytes = await file.read()
+        image_bytes = file.file.read()
         max_size = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
         try:
             validated_image, image_format = validate_soil_image(image_bytes, max_size)
@@ -223,7 +221,7 @@ async def create_full_soil_assessment(
 
 
 @router.post("/image-screen")
-async def screen_soil_image_only(
+def screen_soil_image_only(
     user: CurrentUser,
     file: UploadFile = File(...),
     target: str = Form("soil"),
@@ -239,7 +237,7 @@ async def screen_soil_image_only(
     if file.content_type not in {"image/jpeg", "image/png", "application/octet-stream"}:
         raise HTTPException(status_code=415, detail="Only JPEG and PNG images are supported.")
 
-    image_bytes = await file.read()
+    image_bytes = file.file.read()
     max_size = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
     try:
         validated_image, image_format = validate_soil_image(image_bytes, max_size)
@@ -260,8 +258,9 @@ async def screen_soil_image_only(
         visual_analysis = analyze_soil_visuals(orig_path)
 
         if normalized_target == "foliar":
-            foliar_result = predict_foliar_cnn(orig_path)
-            gradcam_result = generate_foliar_gradcam_overlay(orig_path)
+            both = predict_and_gradcam_foliar_cnn(orig_path)
+            foliar_result = both["prediction"]
+            gradcam_result = both["gradcam"]
             return {
                 "mode": "image_only_screening",
                 "target": "foliar",
@@ -298,8 +297,9 @@ async def screen_soil_image_only(
             segmented_path=seg_path,
             mask_path=mask_path,
         )
-        cnn_result = predict_soil_cnn(orig_path)
-        gradcam_result = generate_gradcam_overlay(orig_path)
+        both = predict_and_gradcam_soil_cnn(orig_path)
+        cnn_result = both["prediction"]
+        gradcam_result = both["gradcam"]
 
         return {
             "mode": "image_only_screening",

@@ -384,22 +384,32 @@ def predict_foliar_cnn(
         gc.collect()
 
 
-def generate_foliar_gradcam_overlay(
+def predict_and_gradcam_foliar_cnn(
     image_path: str | Path,
     artifacts_dir: Path = FOLIAR_ARTIFACTS_DIR,
 ) -> dict[str, Any]:
-    """Generate a PyTorch Grad-CAM heatmap PNG overlay for predicted foliar deficiency."""
+    """Run foliar NPK CNN inference and Grad-CAM overlay in a single model load."""
     status = get_foliar_cnn_status(artifacts_dir=artifacts_dir)
     if not status["available"]:
         return {
-            "available": False,
-            "method": "unavailable",
-            "png_bytes": None,
-            "predicted_class": None,
+            "prediction": {
+                "available": False,
+                "status": status["status"],
+                "model_version": None,
+                "prediction": None,
+                "probabilities": None,
+                "agronomic_guidance": None,
+            },
+            "gradcam": {
+                "available": False,
+                "method": "unavailable",
+                "png_bytes": None,
+                "predicted_class": None,
+            },
         }
 
     if _use_cnn_subprocess():
-        return _run_cnn_subprocess("foliar_gradcam", image_path, artifacts_dir)
+        return _run_cnn_subprocess("foliar_both", image_path, artifacts_dir)
 
     torch, _ = _load_torch_core()
     model = None
@@ -428,6 +438,7 @@ def generate_foliar_gradcam_overlay(
             act = activations[0]
             grad = torch.autograd.grad(logits[0, pred_idx], act)[0]
 
+        probs_np = probs.cpu().numpy()
         act0 = act.detach()[0]
         grad0 = grad.detach()[0]
         weights = grad0.mean(dim=(1, 2))
@@ -446,17 +457,39 @@ def generate_foliar_gradcam_overlay(
 
         buf = io.BytesIO()
         Image.fromarray(overlay_rgb).save(buf, format="PNG")
+        pred_class = classes[pred_idx]
+        conf = round(float(probs_np[pred_idx]), 4)
         return {
-            "available": True,
-            "method": "pytorch_grad_cam",
-            "model_version": version,
-            "backbone": backbone,
-            "predicted_class": classes[pred_idx],
-            "confidence": round(float(probs[pred_idx].item()), 4),
-            "png_bytes": buf.getvalue(),
+            "prediction": {
+                "available": True,
+                "status": "TRAINED",
+                "model_version": version,
+                "backbone": backbone,
+                "prediction": pred_class,
+                "confidence": conf,
+                "probabilities": {cls: round(float(p), 4) for cls, p in zip(classes, probs_np)},
+                "agronomic_guidance": FOLIAR_ADVISORY_MAP.get(pred_class),
+            },
+            "gradcam": {
+                "available": True,
+                "method": "pytorch_grad_cam",
+                "model_version": version,
+                "backbone": backbone,
+                "predicted_class": pred_class,
+                "confidence": conf,
+                "png_bytes": buf.getvalue(),
+            },
         }
     finally:
         if h_fwd is not None:
             h_fwd.remove()
         del model, tensor
         gc.collect()
+
+
+def generate_foliar_gradcam_overlay(
+    image_path: str | Path,
+    artifacts_dir: Path = FOLIAR_ARTIFACTS_DIR,
+) -> dict[str, Any]:
+    """Generate a PyTorch Grad-CAM heatmap PNG overlay for predicted foliar deficiency."""
+    return predict_and_gradcam_foliar_cnn(image_path, artifacts_dir=artifacts_dir)["gradcam"]

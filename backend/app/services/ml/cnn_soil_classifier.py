@@ -126,6 +126,9 @@ def _run_cnn_subprocess(
     if "png_b64" in payload:
         b64 = payload.pop("png_b64")
         payload["png_bytes"] = base64.b64decode(b64) if b64 else None
+    if isinstance(payload.get("gradcam"), dict) and "png_b64" in payload["gradcam"]:
+        b64 = payload["gradcam"].pop("png_b64")
+        payload["gradcam"]["png_bytes"] = base64.b64decode(b64) if b64 else None
     return payload
 
 
@@ -580,22 +583,31 @@ def predict_soil_cnn(
         gc.collect()
 
 
-def generate_gradcam_overlay(
+def predict_and_gradcam_soil_cnn(
     image_path: str | Path,
     artifacts_dir: Path = CNN_ARTIFACTS_DIR,
 ) -> dict[str, Any]:
-    """Generate a genuine PyTorch Grad-CAM heatmap PNG overlay for the predicted soil class."""
+    """Run soil CNN classification and Grad-CAM overlay in a single model load."""
     status = get_cnn_status(artifacts_dir=artifacts_dir)
     if not status["available"]:
         return {
-            "available": False,
-            "method": "unavailable",
-            "png_bytes": None,
-            "predicted_class": None,
+            "prediction": {
+                "available": False,
+                "status": status["status"],
+                "model_version": None,
+                "prediction": None,
+                "probabilities": None,
+            },
+            "gradcam": {
+                "available": False,
+                "method": "unavailable",
+                "png_bytes": None,
+                "predicted_class": None,
+            },
         }
 
     if _use_cnn_subprocess():
-        return _run_cnn_subprocess("soil_gradcam", image_path, artifacts_dir)
+        return _run_cnn_subprocess("soil_both", image_path, artifacts_dir)
 
     torch, _ = _load_torch_core()
     model = None
@@ -625,6 +637,7 @@ def generate_gradcam_overlay(
             act = activations[0]
             grad = torch.autograd.grad(logits[0, pred_idx], act)[0]
 
+        probs_np = probs.cpu().numpy()
         act0 = act.detach()[0]
         grad0 = grad.detach()[0]
         weights = grad0.mean(dim=(1, 2))
@@ -643,17 +656,38 @@ def generate_gradcam_overlay(
 
         buf = io.BytesIO()
         Image.fromarray(overlay_rgb).save(buf, format="PNG")
+        pred_class = classes[pred_idx]
+        conf = round(float(probs_np[pred_idx]), 4)
         return {
-            "available": True,
-            "method": "pytorch_grad_cam",
-            "model_version": version,
-            "backbone": backbone,
-            "predicted_class": classes[pred_idx],
-            "confidence": round(float(probs[pred_idx].item()), 4),
-            "png_bytes": buf.getvalue(),
+            "prediction": {
+                "available": True,
+                "status": "TRAINED",
+                "model_version": version,
+                "backbone": backbone,
+                "prediction": pred_class,
+                "confidence": conf,
+                "probabilities": {cls: round(float(p), 4) for cls, p in zip(classes, probs_np)},
+            },
+            "gradcam": {
+                "available": True,
+                "method": "pytorch_grad_cam",
+                "model_version": version,
+                "backbone": backbone,
+                "predicted_class": pred_class,
+                "confidence": conf,
+                "png_bytes": buf.getvalue(),
+            },
         }
     finally:
         if h_fwd is not None:
             h_fwd.remove()
         del model, tensor
         gc.collect()
+
+
+def generate_gradcam_overlay(
+    image_path: str | Path,
+    artifacts_dir: Path = CNN_ARTIFACTS_DIR,
+) -> dict[str, Any]:
+    """Generate a genuine PyTorch Grad-CAM heatmap PNG overlay for the predicted soil class."""
+    return predict_and_gradcam_soil_cnn(image_path, artifacts_dir=artifacts_dir)["gradcam"]

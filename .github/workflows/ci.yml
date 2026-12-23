@@ -56,6 +56,7 @@ jobs:
       - name: Install & verify Next.js PWA
         run: |
           npm ci
+          npx next typegen
           npx tsc --noEmit
           npm run lint
           npm run build

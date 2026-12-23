@@ -4,6 +4,7 @@ from backend.app.services.ml.cnn_foliar_classifier import (
     FOLIAR_NOT_TRAINED_STATUS,
     generate_foliar_gradcam_overlay,
     get_foliar_cnn_status,
+    predict_and_gradcam_foliar_cnn,
     predict_foliar_cnn,
     train_foliar_cnn_classifier,
 )
@@ -13,6 +14,7 @@ from backend.app.services.ml.cnn_soil_classifier import (
     PSD_CLASSES,
     generate_gradcam_overlay,
     get_cnn_status,
+    predict_and_gradcam_soil_cnn,
     predict_soil_cnn,
     train_cnn_soil_classifier,
 )
@@ -77,7 +79,9 @@ __all__ = [
     "predict_npk_deficiency",
     "predict_soil_fertility",
     "predict_soil_cnn",
+    "predict_and_gradcam_soil_cnn",
     "predict_foliar_cnn",
+    "predict_and_gradcam_foliar_cnn",
     "train_npk_models",
     "train_soil_fertility_model",
     "train_cnn_soil_classifier",

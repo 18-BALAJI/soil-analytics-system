@@ -64,6 +64,7 @@ export default function ImagesPage() {
   const [deleting, setDeleting] = useState(false);
 
   const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
+  const [brokenIds, setBrokenIds] = useState<Record<number, boolean>>({});
 
   const loadGallery = useCallback(async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
@@ -368,12 +369,22 @@ export default function ImagesPage() {
                         onClick={() => void openInspector(img)}
                         className="relative aspect-[4/3] w-full bg-[#090E0B] overflow-hidden group text-left"
                       >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={soilImageFileUrl(img.image_id, "original")}
-                          alt={cardTitle}
-                          className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
-                        />
+                        {brokenIds[img.image_id] ? (
+                          <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[#0D1410] text-[#7D8C82] px-4 text-center">
+                            <ImageIcon className="w-8 h-8 text-[#46564C]" />
+                            <span className="text-[11px] font-medium">
+                              {tx("Preview unavailable after server restart", { hi: "सर्वर रीस्टार्ट के बाद पूर्वावलोकन अनुपलब्ध" })}
+                            </span>
+                          </div>
+                        ) : (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={soilImageFileUrl(img.image_id, "original")}
+                            alt={cardTitle}
+                            onError={() => setBrokenIds((prev) => ({ ...prev, [img.image_id]: true }))}
+                            className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                          />
+                        )}
                         <div className="absolute inset-x-0 top-0 p-2.5 flex items-center justify-between gap-1.5">
                           <span className="px-2.5 py-0.5 rounded-md bg-[#090E0B]/85 border border-[#29372D] text-[#E8EEE8] text-[11px] font-semibold backdrop-blur-xs truncate max-w-[65%]">
                             {linked?.farm_field || linked?.sample_code || tx("Field Photo", { hi: "खेत फ़ोटो" })}

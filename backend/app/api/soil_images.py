@@ -23,7 +23,9 @@ from backend.app.services.storage import (
     delete_from_cloud_if_configured,
     mirror_to_cloud_if_configured,
     path_to_storage_key,
+    persist_soil_image_blobs,
     resolve_storage_path,
+    restore_soil_image_blob,
     retrieve_from_cloud_if_configured,
 )
 from backend.app.core.auth_dependencies import CurrentUser, get_current_user
@@ -60,14 +62,18 @@ def _visible_image(db: Session, image_id: int, user):
     return image
 
 
-def _resolve_or_fetch_image_path(image: SoilImage) -> Path:
-    """Resolve original or processed soil image from local storage or cloud cache fallback."""
-    for key in (image.image_path, image.processed_image_path):
+def _resolve_or_fetch_image_path(image: SoilImage, db: Session | None = None) -> Path:
+    """Resolve original or processed soil image from local storage, DB blobs, or cloud fallback."""
+    for variant, key in (("original", image.image_path), ("processed", image.processed_image_path)):
         if not key:
             continue
         candidate = resolve_storage_path(key)
         if candidate and candidate.is_file():
             return candidate
+        if db is not None and candidate is not None:
+            restored = restore_soil_image_blob(db, image.image_id, variant, candidate)
+            if restored and restored.is_file():
+                return restored
         fetched = retrieve_from_cloud_if_configured(key, candidate)
         if fetched and fetched.is_file():
             return fetched
@@ -176,6 +182,18 @@ def upload_soil_image(
             processing_status=result["processing_status"],
         )
         db.add(stored)
+        db.flush()
+        persist_soil_image_blobs(
+            db,
+            stored.image_id,
+            {
+                "original": original_path,
+                "processed": processed_path,
+                "corrected": corrected_path,
+                "segmented": segmented_path,
+                "mask": mask_path,
+            },
+        )
         db.commit()
         db.refresh(stored)
         mirror_to_cloud_if_configured(original_path, stored.image_path)
@@ -220,7 +238,7 @@ def get_soil_image(image_id: int, user: CurrentUser, db: Session = Depends(get_d
 def get_soil_image_visual_analysis(image_id: int, user: CurrentUser, db: Session = Depends(get_db)):
     """Run computer vision color and texture analysis on a stored soil image."""
     image = _visible_image(db, image_id, user)
-    path = _resolve_or_fetch_image_path(image)
+    path = _resolve_or_fetch_image_path(image, db=db)
 
     try:
         analysis = analyze_soil_visuals(path)
@@ -239,7 +257,7 @@ def get_soil_image_visual_analysis(image_id: int, user: CurrentUser, db: Session
 def get_soil_image_saliency_heatmap(image_id: int, user: CurrentUser, db: Session = Depends(get_db)):
     """Return an OpenCV texture/humus saliency heatmap PNG overlay (224x224)."""
     image = _visible_image(db, image_id, user)
-    path = _resolve_or_fetch_image_path(image)
+    path = _resolve_or_fetch_image_path(image, db=db)
     try:
         png_bytes = generate_soil_saliency_heatmap(path)
     except Exception as exc:
@@ -255,7 +273,7 @@ def get_soil_image_saliency_heatmap(image_id: int, user: CurrentUser, db: Sessio
 def get_soil_image_cnn_prediction(image_id: int, user: CurrentUser, db: Session = Depends(get_db)):
     """Classify soil particle-size grading from a stored soil image using the trained PyTorch CNN."""
     image = _visible_image(db, image_id, user)
-    path = _resolve_or_fetch_image_path(image)
+    path = _resolve_or_fetch_image_path(image, db=db)
     try:
         result = predict_soil_cnn(path)
     except Exception as exc:
@@ -272,7 +290,7 @@ def get_soil_image_cnn_prediction(image_id: int, user: CurrentUser, db: Session 
 def get_soil_image_gradcam(image_id: int, user: CurrentUser, db: Session = Depends(get_db)):
     """Return a genuine PyTorch Grad-CAM heatmap PNG overlay for the final CNN conv layer."""
     image = _visible_image(db, image_id, user)
-    path = _resolve_or_fetch_image_path(image)
+    path = _resolve_or_fetch_image_path(image, db=db)
     try:
         result = generate_gradcam_overlay(path)
     except Exception as exc:
@@ -305,18 +323,22 @@ def get_soil_image_file(
     corrected_path, segmented_path, mask_path = _derived_artifact_paths(image)
 
     if variant == "corrected":
-        if corrected_path.is_file():
-            return FileResponse(corrected_path)
+        restored = restore_soil_image_blob(db, image.image_id, "corrected", corrected_path)
+        if restored and restored.is_file():
+            return FileResponse(restored)
         variant = "processed"
     elif variant == "segmented":
-        if segmented_path.is_file():
-            return FileResponse(segmented_path)
-        if corrected_path.is_file():
-            return FileResponse(corrected_path)
+        restored_seg = restore_soil_image_blob(db, image.image_id, "segmented", segmented_path)
+        if restored_seg and restored_seg.is_file():
+            return FileResponse(restored_seg)
+        restored_corr = restore_soil_image_blob(db, image.image_id, "corrected", corrected_path)
+        if restored_corr and restored_corr.is_file():
+            return FileResponse(restored_corr)
         variant = "processed"
     elif variant == "mask":
-        if mask_path.is_file():
-            return FileResponse(mask_path)
+        restored_mask = restore_soil_image_blob(db, image.image_id, "mask", mask_path)
+        if restored_mask and restored_mask.is_file():
+            return FileResponse(restored_mask)
         raise HTTPException(status_code=404, detail="Foreground mask file is unavailable.")
 
     stored_path = image.image_path if variant == "original" else image.processed_image_path
@@ -327,11 +349,15 @@ def get_soil_image_file(
     if path is None:
         raise HTTPException(status_code=404, detail="Stored image path is invalid.")
     if not path.is_file():
-        fetched = retrieve_from_cloud_if_configured(stored_path, path)
-        if fetched is not None and fetched.is_file():
-            path = fetched
+        restored_primary = restore_soil_image_blob(db, image.image_id, variant, path)
+        if restored_primary is not None and restored_primary.is_file():
+            path = restored_primary
         else:
-            raise HTTPException(status_code=404, detail="Stored image file was not found.")
+            fetched = retrieve_from_cloud_if_configured(stored_path, path)
+            if fetched is not None and fetched.is_file():
+                path = fetched
+            else:
+                raise HTTPException(status_code=404, detail="Stored image file was not found.")
     return FileResponse(path)
 
 

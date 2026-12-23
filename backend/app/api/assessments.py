@@ -43,7 +43,9 @@ from backend.app.services.soil_advisory import evaluate_soil_health
 from backend.app.services.storage import (
     mirror_to_cloud_if_configured,
     path_to_storage_key,
+    persist_soil_image_blobs,
     resolve_storage_path,
+    restore_soil_image_blob,
 )
 from backend.app.core.auth_dependencies import CurrentUser, get_current_user
 
@@ -170,6 +172,18 @@ def create_full_soil_assessment(
                 processing_status=prep_result["processing_status"],
             )
             db.add(stored_image)
+            db.flush()
+            persist_soil_image_blobs(
+                db,
+                stored_image.image_id,
+                {
+                    "original": original_path,
+                    "processed": processed_path,
+                    "corrected": corrected_path,
+                    "segmented": segmented_path,
+                    "mask": mask_path,
+                },
+            )
             visual_analysis = analyze_soil_visuals(original_path)
 
         db.commit()
@@ -342,8 +356,13 @@ def get_full_soil_assessment(record_id: int, user: CurrentUser, db: Session = De
     latest_path = None
     if images:
         candidate = resolve_storage_path(images[0].image_path)
+        if candidate is not None and not candidate.is_file():
+            candidate = restore_soil_image_blob(db, images[0].image_id, "original", candidate)
         if not candidate or not candidate.is_file():
-            candidate = resolve_storage_path(images[0].processed_image_path)
+            proc_cand = resolve_storage_path(images[0].processed_image_path)
+            if proc_cand is not None and not proc_cand.is_file():
+                proc_cand = restore_soil_image_blob(db, images[0].image_id, "processed", proc_cand)
+            candidate = proc_cand
         if candidate and candidate.is_file():
             latest_path = candidate
 

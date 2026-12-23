@@ -45,7 +45,9 @@ export default function AuthForm({ mode }: { mode: Mode }) {
   const [hasStoredIdentifier, setHasStoredIdentifier] = useState(true);
   const [purpose, setPurpose] = useState<"register" | "login">("login");
   const [rememberMe, setRememberMe] = useState(false);
-  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [googleState, setGoogleState] = useState<
+    "checking" | "enabled" | "disabled" | "unavailable"
+  >("checking");
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -83,12 +85,25 @@ export default function AuthForm({ mode }: { mode: Mode }) {
     }
 
     if (mode === "login" || mode === "register") {
-      authApi
-        .providers()
-        .then((res) => {
-          if (active) setGoogleEnabled(Boolean(res.google_enabled));
-        })
-        .catch(() => undefined);
+      const checkProviders = (attempt: number) => {
+        authApi
+          .providers()
+          .then((res) => {
+            if (!active) return;
+            setGoogleState(res.google_enabled ? "enabled" : "disabled");
+          })
+          .catch(() => {
+            if (!active) return;
+            if (attempt < 2) {
+              window.setTimeout(() => {
+                if (active) checkProviders(attempt + 1);
+              }, 2000);
+            } else {
+              setGoogleState("unavailable");
+            }
+          });
+      };
+      checkProviders(0);
     }
 
     authApi
@@ -259,7 +274,7 @@ export default function AuthForm({ mode }: { mode: Mode }) {
 
         {(mode === "login" || mode === "register") && (
           <div className="mb-5 space-y-4">
-            {googleEnabled ? (
+            {googleState !== "disabled" ? (
               <a
                 href={googleLoginHref}
                 className="ss-btn-tactile flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-[#29372D] bg-[#17241C] hover:bg-[#1E2E24] hover:border-[#3B5242] px-4 text-sm font-semibold text-[#E8EEE8] transition"

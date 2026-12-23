@@ -20,13 +20,21 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   if (reqHost) headers.set("x-forwarded-host", reqHost);
   headers.set("x-forwarded-proto", request.nextUrl.protocol.replace(":", "") || "http");
   const hasBody = !["GET", "HEAD"].includes(request.method);
-  const upstream = await fetch(target, {
-    method: request.method,
-    headers,
-    body: hasBody ? await request.arrayBuffer() : undefined,
-    cache: "no-store",
-    redirect: "manual",
-  });
+  let upstream: Response;
+  try {
+    upstream = await fetch(target, {
+      method: request.method,
+      headers,
+      body: hasBody ? await request.arrayBuffer() : undefined,
+      cache: "no-store",
+      redirect: "manual",
+    });
+  } catch {
+    return NextResponse.json(
+      { detail: "Backend service is waking up or unreachable. Please retry in a few seconds." },
+      { status: 503 },
+    );
+  }
   const responseHeaders = new Headers();
   for (const name of ["content-type", "content-disposition", "cache-control", "location"]) {
     const value = upstream.headers.get(name);

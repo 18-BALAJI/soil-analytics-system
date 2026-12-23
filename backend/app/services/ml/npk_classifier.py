@@ -19,19 +19,6 @@ from typing import Any
 
 import joblib
 import numpy as np
-import pandas as pd
-from sklearn.dummy import DummyClassifier
-from sklearn.ensemble import GradientBoostingClassifier
-from sklearn.impute import SimpleImputer
-from sklearn.metrics import (
-    balanced_accuracy_score,
-    classification_report,
-    confusion_matrix,
-    f1_score,
-    precision_recall_fscore_support,
-)
-from sklearn.model_selection import GroupShuffleSplit, train_test_split
-from sklearn.pipeline import Pipeline
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -68,6 +55,8 @@ def _file_sha256(path: Path) -> str:
 
 def validate_feature_payload(features: dict[str, float]) -> pd.DataFrame:
     """Validate and order single-sample input features into a 1-row DataFrame."""
+    import pandas as pd
+
     cleaned: dict[str, float] = {}
     for col in FEATURE_COLUMNS:
         raw = features.get(col)
@@ -93,6 +82,8 @@ def prepare_validated_dataset(
     group_col: str | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series | None]:
     """Validate feature columns, missing values, and verified NPK target labels."""
+    import pandas as pd
+
     missing_features = [col for col in FEATURE_COLUMNS if col not in df.columns]
     missing_targets = [col for col in TARGET_COLUMNS if col not in df.columns]
     if missing_features or missing_targets:
@@ -135,6 +126,8 @@ def _split_indices(
     seed: int = 42,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Leakage-resistant train/test split using GroupShuffleSplit when sample groups exist."""
+    from sklearn.model_selection import GroupShuffleSplit, train_test_split
+
     indices = np.arange(len(X))
     if groups is not None and groups.nunique() >= 5:
         splitter = GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
@@ -204,6 +197,19 @@ def train_npk_models(
 
     path = Path(dataset_path)
     try:
+        import pandas as pd
+        from sklearn.dummy import DummyClassifier
+        from sklearn.ensemble import GradientBoostingClassifier
+        from sklearn.impute import SimpleImputer
+        from sklearn.metrics import (
+            balanced_accuracy_score,
+            classification_report,
+            confusion_matrix,
+            f1_score,
+            precision_recall_fscore_support,
+        )
+        from sklearn.pipeline import Pipeline
+
         df = pd.read_csv(path)
         X, Y, groups = prepare_validated_dataset(df, group_col=group_col)
     except Exception as exc:

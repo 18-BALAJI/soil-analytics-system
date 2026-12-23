@@ -14,10 +14,16 @@ and generates genuine PyTorch Grad-CAM visual heatmaps on the final conv block.
 
 from __future__ import annotations
 
+import base64
 import csv
+import gc
 import io
 import json
+import os
 import random
+import subprocess
+import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -25,12 +31,6 @@ from typing import Any
 import cv2
 import numpy as np
 from PIL import Image
-from sklearn.metrics import (
-    balanced_accuracy_score,
-    classification_report,
-    confusion_matrix,
-    f1_score,
-)
 
 from backend.app.services.image_processing import (
     augment_training_image,
@@ -79,12 +79,151 @@ def classify_psd_csv(csv_path: Path) -> str | None:
     return PSD_CLASSES[2]
 
 
-def _load_torch():
+_TORCH_THREADS_CONFIGURED = False
+_CNN_SUBPROCESS_LOCK = threading.Lock()
+
+
+def _use_cnn_subprocess() -> bool:
+    return os.environ.get("SOILSENSE_CNN_SUBPROCESS", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def _run_cnn_subprocess(
+    task: str,
+    image_path: str | Path,
+    artifacts_dir: Path,
+) -> dict[str, Any]:
+    cmd = [
+        sys.executable,
+        "-m",
+        "backend.app.services.ml._cnn_worker",
+        "--task",
+        task,
+        "--image",
+        str(image_path),
+        "--artifacts",
+        str(artifacts_dir),
+    ]
+    child_env = os.environ.copy()
+    child_env["SOILSENSE_CNN_SUBPROCESS"] = "0"
+    with _CNN_SUBPROCESS_LOCK:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(PROJECT_ROOT),
+            env=child_env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=90,
+        )
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if not lines:
+        raise RuntimeError(f"CNN worker produced empty output for task={task}")
+    payload = json.loads(lines[-1])
+    if "png_b64" in payload:
+        b64 = payload.pop("png_b64")
+        payload["png_bytes"] = base64.b64decode(b64) if b64 else None
+    return payload
+
+
+def _load_torch_core():
+    global _TORCH_THREADS_CONFIGURED
     import torch
     import torch.nn as nn
+
+    if not _TORCH_THREADS_CONFIGURED:
+        try:
+            torch.set_num_threads(1)
+        except Exception:
+            pass
+        try:
+            torch.set_num_interop_threads(1)
+        except Exception:
+            pass
+        _TORCH_THREADS_CONFIGURED = True
+    return torch, nn
+
+
+def _load_torch():
+    torch, nn = _load_torch_core()
     from torchvision import models, transforms
 
     return torch, nn, models, transforms
+
+
+def _build_resnet18_inference(num_classes: int):
+    _, nn = _load_torch_core()
+
+    class _BasicBlock(nn.Module):
+        def __init__(self, in_c: int, out_c: int, stride: int = 1, downsample=None):
+            super().__init__()
+            self.conv1 = nn.Conv2d(in_c, out_c, 3, stride=stride, padding=1, bias=False)
+            self.bn1 = nn.BatchNorm2d(out_c)
+            self.relu = nn.ReLU(inplace=True)
+            self.conv2 = nn.Conv2d(out_c, out_c, 3, stride=1, padding=1, bias=False)
+            self.bn2 = nn.BatchNorm2d(out_c)
+            self.downsample = downsample
+
+        def forward(self, x):
+            identity = self.downsample(x) if self.downsample is not None else x
+            out = self.relu(self.bn1(self.conv1(x)))
+            out = self.bn2(self.conv2(out))
+            return self.relu(out + identity)
+
+    class _ResNet18(nn.Module):
+        def __init__(self, n_cls: int):
+            super().__init__()
+            self.conv1 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3, bias=False)
+            self.bn1 = nn.BatchNorm2d(64)
+            self.relu = nn.ReLU(inplace=True)
+            self.maxpool = nn.MaxPool2d(kernel_size=3, stride=2, padding=1)
+            self.inplanes = 64
+            self.layer1 = self._make_layer(64, 2, 1)
+            self.layer2 = self._make_layer(128, 2, 2)
+            self.layer3 = self._make_layer(256, 2, 2)
+            self.layer4 = self._make_layer(512, 2, 2)
+            self.avgpool = nn.AdaptiveAvgPool2d((1, 1))
+            self.fc = nn.Linear(512, n_cls)
+
+        def _make_layer(self, planes: int, blocks: int, stride: int):
+            ds = None
+            if stride != 1 or self.inplanes != planes:
+                ds = nn.Sequential(
+                    nn.Conv2d(self.inplanes, planes, 1, stride=stride, bias=False),
+                    nn.BatchNorm2d(planes),
+                )
+            layers = [_BasicBlock(self.inplanes, planes, stride, ds)]
+            self.inplanes = planes
+            for _ in range(1, blocks):
+                layers.append(_BasicBlock(self.inplanes, planes))
+            return nn.Sequential(*layers)
+
+        def forward(self, x):
+            x = self.maxpool(self.relu(self.bn1(self.conv1(x))))
+            x = self.layer4(self.layer3(self.layer2(self.layer1(x))))
+            x = self.avgpool(x).flatten(1)
+            return self.fc(x)
+
+    return _ResNet18(num_classes)
+
+
+def _build_inference_backbone(backbone: str, num_classes: int):
+    if backbone == "resnet18":
+        return _build_resnet18_inference(num_classes)
+    return _build_backbone(backbone=backbone, num_classes=num_classes, pretrained=False)
+
+
+def _pil_to_normalized_tensor(pil_img: Image.Image):
+    torch, _ = _load_torch_core()
+    resized = pil_img.resize((224, 224), Image.Resampling.BILINEAR)
+    arr = np.asarray(resized, dtype=np.float32) / 255.0
+    mean = np.array(IMAGENET_MEAN, dtype=np.float32)
+    std = np.array(IMAGENET_STD, dtype=np.float32)
+    arr = (arr - mean) / std
+    return torch.from_numpy(np.ascontiguousarray(arr.transpose(2, 0, 1)))
 
 
 def _build_backbone(backbone: str, num_classes: int, pretrained: bool = True):
@@ -182,6 +321,13 @@ def train_cnn_soil_classifier(
     pretrained: bool = True,
 ) -> dict[str, Any]:
     """Train and evaluate the PyTorch CNN soil PSD classifier on curated real imagery."""
+    from sklearn.metrics import (
+        balanced_accuracy_score,
+        classification_report,
+        confusion_matrix,
+        f1_score,
+    )
+
     torch, nn, _, _ = _load_torch()
     random.seed(seed)
     np.random.seed(seed)
@@ -373,14 +519,19 @@ def get_cnn_status(artifacts_dir: Path = CNN_ARTIFACTS_DIR) -> dict[str, Any]:
 
 
 def _load_checkpoint_model(artifacts_dir: Path = CNN_ARTIFACTS_DIR):
-    torch, _, _, _ = _load_torch()
+    torch, _ = _load_torch_core()
     ckpt = torch.load(artifacts_dir / CHECKPOINT_FILENAME, map_location="cpu", weights_only=True)
     backbone = ckpt.get("backbone", "resnet18")
     classes = ckpt.get("classes", PSD_CLASSES)
-    model = _build_backbone(backbone=backbone, num_classes=len(classes), pretrained=False)
+    version = ckpt.get("model_version", CNN_VERSION)
+    model = _build_inference_backbone(backbone=backbone, num_classes=len(classes))
     model.load_state_dict(ckpt["state_dict"])
+    del ckpt
+    gc.collect()
+    for param in model.parameters():
+        param.requires_grad_(False)
     model.eval()
-    return model, backbone, classes, ckpt.get("model_version", CNN_VERSION)
+    return model, backbone, classes, version
 
 
 def predict_soil_cnn(
@@ -398,28 +549,35 @@ def predict_soil_cnn(
             "probabilities": None,
         }
 
-    torch, _, _, _ = _load_torch()
-    model, backbone, classes, version = _load_checkpoint_model(artifacts_dir=artifacts_dir)
-    transform = _make_transform()
+    if _use_cnn_subprocess():
+        return _run_cnn_subprocess("soil_predict", image_path, artifacts_dir)
 
-    with Image.open(image_path) as im:
-        corrected, _ = color_correct_soil_image(im.convert("RGB"))
-    tensor = transform(corrected).unsqueeze(0)
+    torch, _ = _load_torch_core()
+    model = None
+    tensor = None
+    try:
+        model, backbone, classes, version = _load_checkpoint_model(artifacts_dir=artifacts_dir)
+        with Image.open(image_path) as im:
+            corrected, _ = color_correct_soil_image(im.convert("RGB"))
+        tensor = _pil_to_normalized_tensor(corrected).unsqueeze(0)
 
-    with torch.no_grad():
-        logits = model(tensor)
-        probs = torch.softmax(logits, dim=1)[0].cpu().numpy()
+        with torch.no_grad():
+            logits = model(tensor)
+            probs = torch.softmax(logits, dim=1)[0].cpu().numpy()
 
-    pred_idx = int(np.argmax(probs))
-    return {
-        "available": True,
-        "status": "TRAINED",
-        "model_version": version,
-        "backbone": backbone,
-        "prediction": classes[pred_idx],
-        "confidence": round(float(probs[pred_idx]), 4),
-        "probabilities": {cls: round(float(p), 4) for cls, p in zip(classes, probs)},
-    }
+        pred_idx = int(np.argmax(probs))
+        return {
+            "available": True,
+            "status": "TRAINED",
+            "model_version": version,
+            "backbone": backbone,
+            "prediction": classes[pred_idx],
+            "confidence": round(float(probs[pred_idx]), 4),
+            "probabilities": {cls: round(float(p), 4) for cls, p in zip(classes, probs)},
+        }
+    finally:
+        del model, tensor
+        gc.collect()
 
 
 def generate_gradcam_overlay(
@@ -436,43 +594,42 @@ def generate_gradcam_overlay(
             "predicted_class": None,
         }
 
-    torch, _, _, _ = _load_torch()
-    model, backbone, classes, version = _load_checkpoint_model(artifacts_dir=artifacts_dir)
-    target_layer = _target_conv_layer(model, backbone)
+    if _use_cnn_subprocess():
+        return _run_cnn_subprocess("soil_gradcam", image_path, artifacts_dir)
 
-    activations: list[Any] = []
-    gradients: list[Any] = []
-
-    def fwd_hook(_module, _inp, output):
-        activations.append(output.detach())
-
-    def bwd_hook(_module, _grad_in, grad_out):
-        gradients.append(grad_out[0].detach())
-
-    h_fwd = target_layer.register_forward_hook(fwd_hook)
-    h_bwd = target_layer.register_full_backward_hook(bwd_hook)
-
+    torch, _ = _load_torch_core()
+    model = None
+    tensor = None
+    h_fwd = None
     try:
+        model, backbone, classes, version = _load_checkpoint_model(artifacts_dir=artifacts_dir)
+        target_layer = _target_conv_layer(model, backbone)
+
+        activations: list[Any] = []
+
+        def fwd_hook(_module, _inp, output):
+            act_tensor = output.detach().requires_grad_(True)
+            activations.append(act_tensor)
+            return act_tensor
+
+        h_fwd = target_layer.register_forward_hook(fwd_hook)
+
         with Image.open(image_path) as im:
             corrected, _ = color_correct_soil_image(im.convert("RGB"))
-        transform = _make_transform()
-        tensor = transform(corrected).unsqueeze(0).requires_grad_(True)
+        tensor = _pil_to_normalized_tensor(corrected).unsqueeze(0)
 
-        logits = model(tensor)
-        probs = torch.softmax(logits, dim=1)[0]
-        pred_idx = int(torch.argmax(probs).item())
+        with torch.enable_grad():
+            logits = model(tensor)
+            probs = torch.softmax(logits.detach(), dim=1)[0]
+            pred_idx = int(torch.argmax(probs).item())
+            act = activations[0]
+            grad = torch.autograd.grad(logits[0, pred_idx], act)[0]
 
-        model.zero_grad()
-        logits[0, pred_idx].backward()
+        act0 = act.detach()[0]
+        grad0 = grad.detach()[0]
+        weights = grad0.mean(dim=(1, 2))
 
-        act = activations[0][0]  # (C, H, W)
-        grad = gradients[0][0]   # (C, H, W)
-        weights = grad.mean(dim=(1, 2))  # Global average pool gradients -> (C,)
-
-        cam = torch.zeros(act.shape[1:], dtype=torch.float32)
-        for i, w in enumerate(weights):
-            cam += w * act[i]
-        cam = torch.relu(cam).cpu().numpy()
+        cam = torch.relu((weights[:, None, None] * act0).sum(dim=0)).cpu().numpy()
         if cam.max() > 0:
             cam = cam / cam.max()
 
@@ -496,5 +653,7 @@ def generate_gradcam_overlay(
             "png_bytes": buf.getvalue(),
         }
     finally:
-        h_fwd.remove()
-        h_bwd.remove()
+        if h_fwd is not None:
+            h_fwd.remove()
+        del model, tensor
+        gc.collect()

@@ -22,17 +22,6 @@ from typing import Any
 
 import joblib
 import numpy as np
-import pandas as pd
-from sklearn.dummy import DummyClassifier
-from sklearn.ensemble import HistGradientBoostingClassifier
-from sklearn.metrics import (
-    accuracy_score,
-    balanced_accuracy_score,
-    classification_report,
-    confusion_matrix,
-    f1_score,
-)
-from sklearn.model_selection import StratifiedKFold, cross_val_score
 
 from backend.app.services.ml.npk_classifier import validate_feature_payload
 
@@ -70,6 +59,18 @@ def train_soil_fertility_model(
     seed: int = 42,
 ) -> dict[str, Any]:
     """Train and evaluate HistGradientBoostingClassifier on verified lab soil fertility data."""
+    import pandas as pd
+    from sklearn.dummy import DummyClassifier
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.metrics import (
+        accuracy_score,
+        balanced_accuracy_score,
+        classification_report,
+        confusion_matrix,
+        f1_score,
+    )
+    from sklearn.model_selection import StratifiedKFold, cross_val_score
+
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     if not Path(dataset_path).is_file():
         meta = {
@@ -223,7 +224,7 @@ def predict_soil_fertility(
         }
 
     bundle = joblib.load(model_path)
-    clf: HistGradientBoostingClassifier = bundle["model"]
+    clf = bundle["model"]
     row = validated[FERTILITY_FEATURES]
     probs = clf.predict_proba(row)[0]
     classes = [str(c) for c in clf.classes_]

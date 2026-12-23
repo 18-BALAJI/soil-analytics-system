@@ -23,7 +23,6 @@ from typing import Any
 
 import joblib
 import numpy as np
-import pandas as pd
 
 logger = logging.getLogger(__name__)
 
@@ -193,6 +192,8 @@ def _prepare_inference_row(
     feature_schema: dict[str, Any],
 ) -> tuple[pd.DataFrame, list[str], list[str]]:
     """Build single-row inference frame while checking missing covariates & OOD bounds."""
+    import pandas as pd
+
     row: dict[str, float] = {}
     missing_optional: list[str] = []
     ood_warnings: list[str] = []

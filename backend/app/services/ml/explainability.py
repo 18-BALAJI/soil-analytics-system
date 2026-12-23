@@ -11,13 +11,16 @@ Provides:
 from __future__ import annotations
 
 import io
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import cv2
 import joblib
 import numpy as np
-import shap
 from PIL import Image
 
 from backend.app.services.ml.npk_classifier import (
@@ -37,8 +40,56 @@ from backend.app.services.ml.soil_fertility_classifier import (
 )
 
 
+def _use_ml_subprocess() -> bool:
+    return os.environ.get("SOILSENSE_CNN_SUBPROCESS", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def _run_shap_subprocess(
+    task: str,
+    features: dict[str, float],
+    artifacts_dir: Path,
+    fertility_artifacts_dir: Path | None = None,
+) -> dict[str, Any]:
+    cmd = [
+        sys.executable,
+        "-m",
+        "backend.app.services.ml._cnn_worker",
+        "--task",
+        task,
+        "--artifacts",
+        str(artifacts_dir),
+        "--features",
+        json.dumps(features),
+    ]
+    if fertility_artifacts_dir is not None:
+        cmd.extend(["--fertility-artifacts", str(fertility_artifacts_dir)])
+    child_env = os.environ.copy()
+    child_env["SOILSENSE_CNN_SUBPROCESS"] = "0"
+    project_root = Path(__file__).resolve().parents[4]
+    from backend.app.services.ml.cnn_soil_classifier import _CNN_SUBPROCESS_LOCK
+
+    with _CNN_SUBPROCESS_LOCK:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(project_root),
+            env=child_env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if not lines:
+        raise RuntimeError(f"SHAP worker produced empty output for task={task}")
+    return json.loads(lines[-1])
+
+
 def _extract_class_shap_values(
-    explainer: shap.TreeExplainer,
+    explainer,
     row,
     class_idx: int,
     n_features: int,
@@ -69,6 +120,13 @@ def explain_soil_fertility(
     artifacts_dir: Path = FERTILITY_ARTIFACTS_DIR,
 ) -> dict[str, Any]:
     """Compute genuine TreeSHAP attributions for the trained Soil Fertility model."""
+    status_info = get_fertility_status(artifacts_dir=artifacts_dir)
+    model_path = artifacts_dir / FERTILITY_MODEL_FILENAME
+    if _use_ml_subprocess() and status_info["available"] and model_path.is_file():
+        return _run_shap_subprocess("shap_fertility", features, artifacts_dir)
+
+    import shap
+
     df_row = validate_feature_payload(features)
     status_info = get_fertility_status(artifacts_dir=artifacts_dir)
     model_path = artifacts_dir / FERTILITY_MODEL_FILENAME
@@ -138,6 +196,16 @@ def explain_npk_prediction(
     When an isolated empty `artifacts_dir` is explicitly provided without a trained NPK
     checkpoint (and `artifacts_dir != ARTIFACTS_DIR`), preserves the strict untrained contract.
     """
+    if _use_ml_subprocess():
+        return _run_shap_subprocess(
+            "shap_npk",
+            features,
+            artifacts_dir,
+            fertility_artifacts_dir=fertility_artifacts_dir,
+        )
+
+    import shap
+
     df_row = validate_feature_payload(features)
     status_info = get_ml_status(artifacts_dir=artifacts_dir)
     model_path = artifacts_dir / MODEL_FILENAME

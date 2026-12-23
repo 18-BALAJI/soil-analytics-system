@@ -11,7 +11,6 @@ from datetime import datetime, timezone
 from typing import Any
 
 import numpy as np
-from sklearn.linear_model import LinearRegression
 
 from backend.app.models.soil_record import SoilRecord
 from backend.app.services.soil_advisory.engine import evaluate_soil_health
@@ -33,6 +32,8 @@ def analyze_soil_degradation_trends(
     farm_field: str | None = None,
 ) -> dict[str, Any]:
     """Compute chronological slopes, historical SHI trajectory, projections, and degradation risk index."""
+    from sklearn.linear_model import LinearRegression
+
     filtered = records
     if farm_field and farm_field.strip():
         target = farm_field.strip().lower()

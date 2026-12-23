@@ -19,6 +19,7 @@ leaf chlorosis (N yellowing), anthocyanin purpling (P), and marginal scorching
 
 from __future__ import annotations
 
+import gc
 import io
 import json
 import random
@@ -29,21 +30,19 @@ from typing import Any
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
-from sklearn.metrics import (
-    accuracy_score,
-    balanced_accuracy_score,
-    classification_report,
-    confusion_matrix,
-    f1_score,
-)
 
 from backend.app.services.ml.cnn_soil_classifier import (
     IMAGENET_MEAN,
     IMAGENET_STD,
     _build_backbone,
+    _build_inference_backbone,
     _load_torch,
+    _load_torch_core,
     _make_transform,
+    _pil_to_normalized_tensor,
+    _run_cnn_subprocess,
     _target_conv_layer,
+    _use_cnn_subprocess,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -139,6 +138,14 @@ def train_foliar_cnn_classifier(
     pretrained: bool = True,
 ) -> dict[str, Any]:
     """Train and evaluate the PyTorch CNN Foliar NPK Deficiency classifier."""
+    from sklearn.metrics import (
+        accuracy_score,
+        balanced_accuracy_score,
+        classification_report,
+        confusion_matrix,
+        f1_score,
+    )
+
     torch, nn, _, _ = _load_torch()
     random.seed(seed)
     np.random.seed(seed)
@@ -314,14 +321,19 @@ def get_foliar_cnn_status(artifacts_dir: Path = FOLIAR_ARTIFACTS_DIR) -> dict[st
 
 
 def _load_foliar_checkpoint(artifacts_dir: Path = FOLIAR_ARTIFACTS_DIR):
-    torch, _, _, _ = _load_torch()
+    torch, _ = _load_torch_core()
     ckpt = torch.load(artifacts_dir / FOLIAR_CHECKPOINT_FILENAME, map_location="cpu", weights_only=True)
     backbone = ckpt.get("backbone", "resnet18")
     classes = ckpt.get("classes", FOLIAR_CLASSES)
-    model = _build_backbone(backbone=backbone, num_classes=len(classes), pretrained=False)
+    version = ckpt.get("model_version", FOLIAR_CNN_VERSION)
+    model = _build_inference_backbone(backbone=backbone, num_classes=len(classes))
     model.load_state_dict(ckpt["state_dict"])
+    del ckpt
+    gc.collect()
+    for param in model.parameters():
+        param.requires_grad_(False)
     model.eval()
-    return model, backbone, classes, ckpt.get("model_version", FOLIAR_CNN_VERSION)
+    return model, backbone, classes, version
 
 
 def predict_foliar_cnn(
@@ -340,29 +352,36 @@ def predict_foliar_cnn(
             "agronomic_guidance": None,
         }
 
-    torch, _, _, _ = _load_torch()
-    model, backbone, classes, version = _load_foliar_checkpoint(artifacts_dir=artifacts_dir)
-    transform = _make_transform()
+    if _use_cnn_subprocess():
+        return _run_cnn_subprocess("foliar_predict", image_path, artifacts_dir)
 
-    rgb_img = _open_foliar_rgb(image_path)
-    tensor = transform(rgb_img).unsqueeze(0)
+    torch, _ = _load_torch_core()
+    model = None
+    tensor = None
+    try:
+        model, backbone, classes, version = _load_foliar_checkpoint(artifacts_dir=artifacts_dir)
+        rgb_img = _open_foliar_rgb(image_path)
+        tensor = _pil_to_normalized_tensor(rgb_img).unsqueeze(0)
 
-    with torch.no_grad():
-        logits = model(tensor)
-        probs = torch.softmax(logits, dim=1)[0].cpu().numpy()
+        with torch.no_grad():
+            logits = model(tensor)
+            probs = torch.softmax(logits, dim=1)[0].cpu().numpy()
 
-    pred_idx = int(np.argmax(probs))
-    pred_class = classes[pred_idx]
-    return {
-        "available": True,
-        "status": "TRAINED",
-        "model_version": version,
-        "backbone": backbone,
-        "prediction": pred_class,
-        "confidence": round(float(probs[pred_idx]), 4),
-        "probabilities": {cls: round(float(p), 4) for cls, p in zip(classes, probs)},
-        "agronomic_guidance": FOLIAR_ADVISORY_MAP.get(pred_class),
-    }
+        pred_idx = int(np.argmax(probs))
+        pred_class = classes[pred_idx]
+        return {
+            "available": True,
+            "status": "TRAINED",
+            "model_version": version,
+            "backbone": backbone,
+            "prediction": pred_class,
+            "confidence": round(float(probs[pred_idx]), 4),
+            "probabilities": {cls: round(float(p), 4) for cls, p in zip(classes, probs)},
+            "agronomic_guidance": FOLIAR_ADVISORY_MAP.get(pred_class),
+        }
+    finally:
+        del model, tensor
+        gc.collect()
 
 
 def generate_foliar_gradcam_overlay(
@@ -379,42 +398,41 @@ def generate_foliar_gradcam_overlay(
             "predicted_class": None,
         }
 
-    torch, _, _, _ = _load_torch()
-    model, backbone, classes, version = _load_foliar_checkpoint(artifacts_dir=artifacts_dir)
-    target_layer = _target_conv_layer(model, backbone)
+    if _use_cnn_subprocess():
+        return _run_cnn_subprocess("foliar_gradcam", image_path, artifacts_dir)
 
-    activations: list[Any] = []
-    gradients: list[Any] = []
-
-    def fwd_hook(_module, _inp, output):
-        activations.append(output.detach())
-
-    def bwd_hook(_module, _grad_in, grad_out):
-        gradients.append(grad_out[0].detach())
-
-    h_fwd = target_layer.register_forward_hook(fwd_hook)
-    h_bwd = target_layer.register_full_backward_hook(bwd_hook)
-
+    torch, _ = _load_torch_core()
+    model = None
+    tensor = None
+    h_fwd = None
     try:
+        model, backbone, classes, version = _load_foliar_checkpoint(artifacts_dir=artifacts_dir)
+        target_layer = _target_conv_layer(model, backbone)
+
+        activations: list[Any] = []
+
+        def fwd_hook(_module, _inp, output):
+            act_tensor = output.detach().requires_grad_(True)
+            activations.append(act_tensor)
+            return act_tensor
+
+        h_fwd = target_layer.register_forward_hook(fwd_hook)
+
         rgb_img = _open_foliar_rgb(image_path)
-        transform = _make_transform()
-        tensor = transform(rgb_img).unsqueeze(0).requires_grad_(True)
+        tensor = _pil_to_normalized_tensor(rgb_img).unsqueeze(0)
 
-        logits = model(tensor)
-        probs = torch.softmax(logits, dim=1)[0]
-        pred_idx = int(torch.argmax(probs).item())
+        with torch.enable_grad():
+            logits = model(tensor)
+            probs = torch.softmax(logits.detach(), dim=1)[0]
+            pred_idx = int(torch.argmax(probs).item())
+            act = activations[0]
+            grad = torch.autograd.grad(logits[0, pred_idx], act)[0]
 
-        model.zero_grad()
-        logits[0, pred_idx].backward()
+        act0 = act.detach()[0]
+        grad0 = grad.detach()[0]
+        weights = grad0.mean(dim=(1, 2))
 
-        act = activations[0][0]
-        grad = gradients[0][0]
-        weights = grad.mean(dim=(1, 2))
-
-        cam = torch.zeros(act.shape[1:], dtype=torch.float32)
-        for i, w in enumerate(weights):
-            cam += w * act[i]
-        cam = torch.relu(cam).cpu().numpy()
+        cam = torch.relu((weights[:, None, None] * act0).sum(dim=0)).cpu().numpy()
         if cam.max() > 0:
             cam = cam / cam.max()
 
@@ -438,5 +456,7 @@ def generate_foliar_gradcam_overlay(
             "png_bytes": buf.getvalue(),
         }
     finally:
-        h_fwd.remove()
-        h_bwd.remove()
+        if h_fwd is not None:
+            h_fwd.remove()
+        del model, tensor
+        gc.collect()
